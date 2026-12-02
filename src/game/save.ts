@@ -188,13 +188,15 @@ export interface Settings {
   master: number;
   sfx: number;
   music: number;
+  /** 環境音（雨・風・焚き火・夜のざわめき） */
+  amb: number;
   shake: number;
   numbers: boolean;
   grain: boolean;
   quality: 'auto' | 'high' | 'low';
 }
 
-export const defaultSettings = (): Settings => ({ master: 0.8, sfx: 0.9, music: 0.6, shake: 1, numbers: true, grain: true, quality: 'auto' });
+export const defaultSettings = (): Settings => ({ master: 0.8, sfx: 0.9, music: 0.6, amb: 0.8, shake: 1, numbers: true, grain: true, quality: 'auto' });
 
 export function loadSettings(): Settings {
   const d = read<Partial<Settings>>(SETTINGS_KEY);

@@ -652,7 +652,7 @@ export class SettingsScreen implements Screen {
   el: HTMLElement;
 
   constructor(s: Settings, onChange: (s: Settings) => void, onClose: () => void) {
-    const slider = (label: string, key: 'master' | 'sfx' | 'music' | 'shake'): HTMLElement => {
+    const slider = (label: string, key: 'master' | 'sfx' | 'music' | 'amb' | 'shake'): HTMLElement => {
       const val = h('span', { class: 'set-val', text: `${Math.round(s[key] * 100)}` });
       const inp = h('input', { attrs: { type: 'range', min: '0', max: '100', step: '5' } }) as HTMLInputElement;
       inp.value = String(Math.round(s[key] * 100));
@@ -705,6 +705,7 @@ export class SettingsScreen implements Screen {
         slider('全体の音量', 'master'),
         slider('効果音', 'sfx'),
         slider('音楽', 'music'),
+        slider('環境音', 'amb'),
         slider('画面の揺れ', 'shake'),
         toggleRow('ダメージの数字', 'numbers'),
         toggleRow('フィルムの粒', 'grain'),

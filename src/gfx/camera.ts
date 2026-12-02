@@ -14,6 +14,8 @@ export class Camera {
 
   // 揺れ（trauma 方式）
   trauma = 0;
+  /** 少し前に足された揺れの量（すぐ減る） */
+  private recent = 0;
   shakeScale = 1;
   private shakeT = 0;
   offX = 0;
@@ -31,7 +33,11 @@ export class Camera {
   }
 
   addTrauma(t: number): void {
-    this.trauma = clamp(this.trauma + t, 0, 1);
+    // 連射の爆発などで小さな揺れが続くときは、だんだん弱める（揺れっぱなしにしない）。
+    // ボスの叩きつけのような大きな一撃は、そのまま揺らす
+    const k = t >= 0.5 ? 1 : 1 / (1 + this.recent * 3);
+    this.trauma = clamp(this.trauma + t * k, 0, 1);
+    this.recent = Math.min(2, this.recent + t);
   }
 
   kick(dx: number, dy: number): void {
@@ -54,6 +60,7 @@ export class Camera {
     this.offY = s * 16 * (Math.sin(t * 1.3 + 0.5) + Math.sin(t * 2.9 + 2.3) * 0.5);
     this.rot = s * 0.025 * Math.sin(t * 0.9 + 4.1);
     this.trauma = Math.max(0, this.trauma - dt * 1.6);
+    this.recent = Math.max(0, this.recent - dt * 1.5);
     this.kickX = damp(this.kickX, 0, 18, dt);
     this.kickY = damp(this.kickY, 0, 18, dt);
   }

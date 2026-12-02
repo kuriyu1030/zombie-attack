@@ -154,6 +154,7 @@ export class Game {
     audio.volMaster = s.master;
     audio.volSfx = s.sfx;
     audio.volMusic = s.music;
+    audio.volAmb = s.amb;
     audio.applyVolumes();
     this.juice.shakeMul = s.shake;
     this.juice.showNumbers = s.numbers;
@@ -225,7 +226,7 @@ export class Game {
     audio.loop('ambD', 'ambDay', !night, 0.35);
     const wx = this.mode === 'night' ? this.world.weather : '';
     audio.loop('rain', 'rain', wx === 'rain' || wx === 'storm', wx === 'storm' ? 0.65 : 0.5);
-    audio.loop('wind', 'wind', wx === 'wind' || wx === 'snow', wx === 'wind' ? 0.55 : 0.22);
+    audio.loop('wind', 'wind', wx === 'wind' || wx === 'snow', wx === 'wind' ? 0.8 : 0.32);
   }
 
   // ---------------------------------------------------------------- 起動

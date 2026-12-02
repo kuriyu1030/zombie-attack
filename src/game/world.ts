@@ -635,9 +635,10 @@ export class World {
     y: number,
     r: number,
     dmg: number,
-    o: { color?: 'fire' | 'acid'; hurtsPlayer?: boolean; hurtsFire?: boolean; hurtsStructs?: boolean; depth?: number; knock?: number } = {},
+    o: { color?: 'fire' | 'acid'; hurtsPlayer?: boolean; hurtsFire?: boolean; hurtsStructs?: boolean; depth?: number; knock?: number; small?: boolean } = {},
   ): void {
-    this.juice.explosion(x, y, r, Math.min(1.6, r / 90), o.color ?? 'fire');
+    if (o.small) this.juice.burst(x, y, r);
+    else this.juice.explosion(x, y, r, Math.min(1.6, r / 90), o.color ?? 'fire');
     const zs = this.zombiesNear(x, y, r);
     for (const z of zs) {
       const d = Math.hypot(z.x - x, z.y - y);

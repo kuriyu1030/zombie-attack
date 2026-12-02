@@ -192,7 +192,7 @@ export function updateBullets(w: World, dt: number): void {
         } else {
           w.damageZombie(z, b.dmg, { crit: b.crit, angle: ang, knock: b.knock, burn: b.burn, source: b.kind === 2 ? 'turret' : 'player' });
         }
-        if (b.explosive) w.explode(hx, hy, 60, b.dmg * 2.2, { depth: 1, knock: 160 });
+        if (b.explosive) w.explode(hx, hy, 60, b.dmg * 2.2, { depth: 1, knock: 160, small: true });
         if (b.pierce > 0) {
           b.pierce--;
           b.dmg *= 0.85;
