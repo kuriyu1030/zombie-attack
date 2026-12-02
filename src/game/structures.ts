@@ -10,6 +10,27 @@ import { isWet } from './weather';
 
 const nightScale = (w: World): number => 1 + 0.08 * (w.night - 1);
 
+/**
+ * 夜明けや倒れたあとなど、施設を動かさない場面でも、光・放電の残像・撃った瞬間・叩かれた瞬間の見た目だけは消していく
+ * （そのままだと、夜の最後の一瞬の見た目が、昼まで止まって残る）
+ */
+export function fadeVisuals(w: World, dt: number): void {
+  let bj = 0;
+  for (const b of w.bolts) {
+    b.t += dt;
+    if (b.t < b.dur) w.bolts[bj++] = b;
+  }
+  w.bolts.length = bj;
+  for (const s of w.structs) {
+    if (s.dead) continue;
+    s.flash -= dt;
+    s.hitT -= dt;
+    s.muzzle -= dt;
+    s.recoil = Math.max(0, s.recoil - dt * 3);
+  }
+  w.fire.hitT -= dt;
+}
+
 export function updateStructures(w: World, dt: number): void {
   const night = w.phase === 'night';
   // 雷の残像
@@ -325,11 +346,11 @@ export function upgrade(w: World, s: Structure): boolean {
   if (cost <= 0 || w.money < cost) return false;
   w.money -= cost;
   s.invested += cost;
-  const ratio = s.hp / s.maxHp;
   s.level++;
   const lv = s.def.levels[s.level - 1];
   s.maxHp = Math.round(lv.hp * (s.type === 'mine' ? 1 : w.stats.structHp));
-  s.hp = Math.max(1, Math.round(s.maxHp * Math.max(ratio, 0.999)));
+  // 強化すると、建て直したのと同じく満タンになる（以前は 99.9% で止まり、直す必要があるように見えていた）
+  s.hp = s.maxHp;
   w.flowDirty = true;
   w.juice.sound('upgrade', s.x, s.y, 0.9);
   w.juice.sparkle(s.x, s.y, 14);
@@ -343,6 +364,8 @@ export function refund(s: Structure): number {
 
 export function sell(w: World, s: Structure): number {
   const r = refund(s);
+  // その日に建てて、その日のうちに撤去したもの（全額戻る）は、建てた数にも数えない（建てては壊して「普請」を取れないように）
+  if (s.builtToday) w.run.structuresBuilt = Math.max(0, w.run.structuresBuilt - 1);
   w.money += r;
   w.structGrid[s.cy * (2400 / CELL) + s.cx] = null;
   s.dead = true;

@@ -90,3 +90,29 @@ export function holdButton(el: HTMLElement, dur: number, onDone: () => void): { 
     progress: () => Math.min(1, t / dur),
   };
 }
+
+/**
+ * 画面（.screen）の中身が縦に収まらないときは、中身ごと縮めて収める。
+ * zoom を使うので、画面いっぱいの背景はそのままで、中身だけが小さくなる（Chrome・Safari・Firefox で同じ動き）。
+ * 毎フレーム呼んでよい（値が変わったときだけ書き換える）
+ */
+export function fitHeight(el: HTMLElement, margin = 16): void {
+  const cs = getComputedStyle(el);
+  if (cs.display === 'none') return;
+  const row = cs.flexDirection.startsWith('row');
+  let need = 0;
+  let n = 0;
+  for (const k of Array.from(el.children) as HTMLElement[]) {
+    const ks = getComputedStyle(k);
+    if (ks.display === 'none' || ks.position === 'absolute' || ks.position === 'fixed') continue;
+    const hgt = k.offsetHeight + (parseFloat(ks.marginTop) || 0) + (parseFloat(ks.marginBottom) || 0);
+    need = row ? Math.max(need, hgt) : need + hgt;
+    n++;
+  }
+  if (!row) need += (parseFloat(cs.rowGap) || 0) * Math.max(0, n - 1);
+  need += (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  const avail = window.innerHeight - margin * 2;
+  const fit = need > avail && need > 0 ? Math.max(0.5, avail / need) : 1;
+  const cur = parseFloat(el.style.zoom || '1') || 1;
+  if (Math.abs(cur - fit) > 0.01) el.style.zoom = fit >= 0.999 ? '' : fit.toFixed(3);
+}

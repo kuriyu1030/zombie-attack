@@ -2,6 +2,7 @@ import { fx } from '../core/rng';
 import type { ZombieKind } from '../gfx/sprites/zombies';
 import { CX, CY, SPAWN_R_MAX, SPAWN_R_MIN } from './constants';
 import { BOSS_INFO, BOSS_ORDER, ZOMBIES, isBossKind } from './defs';
+import { finalNight } from './meta';
 import type { World } from './world';
 
 export type Weather = 'clear' | 'fog' | 'rain' | 'fullmoon' | 'quiet' | 'horde' | 'bloodmoon' | 'storm' | 'wind' | 'snow' | 'fireflies';
@@ -98,7 +99,8 @@ export function makeForecast(w: World, force?: Weather): Forecast {
   const nDirs = Math.min(4, 1 + Math.floor((n + 1) / 3));
   const all = [0, 1, 2, 3, 4, 5, 6, 7];
   rng.shuffle(all);
-  const dirs = all.slice(0, nDirs).sort((a, b) => a - b);
+  // 並びは混ぜたまま（ヌシと最初の群れは dirs[0] から来るので、並べ替えると方角が偏る）。並べるのは文にするときだけ
+  const dirs = all.slice(0, nDirs);
   const kinds = (Object.keys(ZOMBIES) as ZombieKind[]).filter((k) => k !== 'golden' && !isBossKind(k) && ZOMBIES[k].firstNight <= n);
   const newKinds = kinds.filter((k) => ZOMBIES[k].firstNight === n);
   let count = (20 + 6.5 * n + 0.4 * n * n) * w.stats.enemyCount * (1 + w.difficulty * 0.3);
@@ -108,7 +110,7 @@ export function makeForecast(w: World, force?: Weather): Forecast {
   const duration = Math.min(120, 52 + 3 * n) * w.stats.nightLength;
 
   const lines: string[] = [];
-  const dirText = dirs.map(dirName).join('と');
+  const dirText = [...dirs].sort((a, b) => a - b).map(dirName).join('と');
   lines.push(`${dirText}から来る。`);
   // 風は「吹いてくる側」の名前で言う
   if (wind >= 0) lines.push(`${dirName(wind + 4)}から強い風。火がよく回る。`);
@@ -121,6 +123,8 @@ export function makeForecast(w: World, force?: Weather): Forecast {
     const known = kinds.filter((k) => KIND_LINES[k]);
     if (known.length) lines.push(KIND_LINES[rng.pick(known)] ?? '');
   }
+  // 最後の夜（ふつう・きびしいの第三十夜）。乱数を使い終えてから足す（ほかの夜の流れを変えないように）
+  if (finalNight(w.difficulty) === n) lines.unshift('最後の夜。越えれば、山を下りられる。');
   return {
     night: n,
     weather,
@@ -246,8 +250,9 @@ export class Director {
 
   private eliteRoll(): number {
     const n = this.fc.night;
-    if (n < 4) return 0;
-    let p = Math.min(0.25, 0.03 + 0.01 * (n - 4)) * this.w.stats.eliteRate;
+    // 静かな夜は「変異体が多い」夜なので、第三夜でも混じる
+    if (n < 4 && this.fc.weather !== 'quiet') return 0;
+    let p = Math.min(0.25, 0.03 + 0.01 * Math.max(0, n - 4)) * this.w.stats.eliteRate;
     if (this.fc.weather === 'quiet') p *= 2.5;
     if (!this.w.rng.chance(p)) return 0;
     return this.w.rng.int(1, 3);

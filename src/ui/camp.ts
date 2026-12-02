@@ -64,10 +64,12 @@ export class SurvivorScreen implements Screen {
       el.addEventListener('pointerdown', (e) => e.stopPropagation());
       el.addEventListener('click', () => {
         if (this.idx === i) {
-          if (!hasSurvivor(this.meta, s.id)) this.tryBuy(s);
+          // 選んだ直後の押し直し（ダブルクリック）では迎え入れない。火種を使うのは、選んでから改めて押したときだけ
+          if (!hasSurvivor(this.meta, s.id) && performance.now() - this.pickAt > 450) this.tryBuy(s);
           return;
         }
         this.idx = i;
+        this.pickAt = performance.now();
         ui('uiMove', 0.4);
         this.refresh();
       });
@@ -86,8 +88,13 @@ export class SurvivorScreen implements Screen {
     this.refresh();
   }
 
+  /** 札を選んだ時刻・迎え入れた時刻（続けて押したときに、意図しない買い物や出発をしないように） */
+  private pickAt = 0;
+  private buyAt = 0;
+
   private tryBuy(s: Survivor): void {
     if (buySurvivor(this.meta, s.id)) {
+      this.buyAt = performance.now();
       ui('cardRare', 0.7);
       this.onChanged();
       this.refresh();
@@ -100,8 +107,10 @@ export class SurvivorScreen implements Screen {
 
   private start(): void {
     const s = SURVIVORS[this.idx];
+    // 「迎え入れる」の押し直しで、そのまま夜へ出ないように
+    if (performance.now() - this.buyAt < 600) return;
     if (!hasSurvivor(this.meta, s.id)) {
-      this.tryBuy(s);
+      if (performance.now() - this.pickAt > 300) this.tryBuy(s);
       return;
     }
     ui('uiSelect', 0.8);
@@ -159,6 +168,7 @@ export class SurvivorScreen implements Screen {
     if (input.keyPressed('ArrowLeft') || input.keyPressed('KeyA')) d = -1;
     if (d) {
       this.idx = (this.idx + d + SURVIVORS.length) % SURVIVORS.length;
+      this.pickAt = performance.now();
       ui('uiMove', 0.35);
       this.refresh();
     }

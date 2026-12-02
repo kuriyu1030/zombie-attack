@@ -5,7 +5,7 @@ import { FEATS, type Feat } from '../game/feats';
 import type { Meta } from '../game/save';
 import { hidaneMark } from './camp';
 import { h } from './dom';
-import { btn, type Screen } from './screens';
+import { btn, scrollByInput, type Screen } from './screens';
 
 /** 画面の左下に、紙切れで知らせる */
 export class FeatToasts {
@@ -71,9 +71,12 @@ export class JournalScreen implements Screen {
     );
   }
 
-  update(): void {
+  update(dt = 1 / 60): void {
     if (input.keyPressed('Escape') || input.keyPressed('Backspace') || input.keyPressed('Enter')) {
       (this.el.querySelector('.jr-foot .btn') as HTMLElement | null)?.click();
+      return;
     }
+    // 画面が低いと下のほうが隠れるので、キーとパッドでも送れるように
+    scrollByInput(this.el.querySelector('.jr-pages') as HTMLElement | null, dt);
   }
 }

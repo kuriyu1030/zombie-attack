@@ -169,7 +169,13 @@ export class Renderer {
     this.fogTex = fc;
   }
 
+  private sizeKey = '';
+
   resize(cssW: number, cssH: number, dpr: number): void {
+    // 大きさも倍率も同じなら作り直さない（設定のつまみを動かすたびに、雨や雪が配り直されないように）
+    const key = `${cssW}x${cssH}@${dpr}`;
+    if (key === this.sizeKey) return;
+    this.sizeKey = key;
     this.devW = Math.round(cssW * dpr);
     this.devH = Math.round(cssH * dpr);
     this.canvas.width = this.devW;
@@ -587,11 +593,7 @@ export class Renderer {
     } else {
       L.add(p.x, p.y, 90, '#ff7a6a', 0.5 * d, 0);
     }
-    // 一時的な光
-    for (const l of this.juice.lights) {
-      L.add(l.x, l.y, l.r, l.color, l.intensity * (l.life / l.max) * Math.max(0.35, d), l.kind, l.angle);
-    }
-    // 施設
+    // 施設（投光器・誘導灯は遊びに関わる明かりなので、光の数の上限（256）より先に入れる）
     for (const s of w.structs) {
       if (s.type === 'flood') {
         const lv = s.def.levels[s.level - 1];
@@ -603,6 +605,10 @@ export class Renderer {
       } else if (s.type === 'mine' && s.armed) {
         if (Math.floor(t * 2 + s.id) % 2 === 0) L.add(s.x, s.y, 30, '#ff3020', 0.6 * d, 0);
       }
+    }
+    // 一時的な光（撃った瞬間・爆発）
+    for (const l of this.juice.lights) {
+      L.add(l.x, l.y, l.r, l.color, l.intensity * (l.life / l.max) * Math.max(0.35, d), l.kind, l.angle);
     }
     // 燃えているゾンビ・変異体
     for (const z of w.zombies) {
@@ -1120,7 +1126,7 @@ export class Renderer {
   private drawRain(ctx: Ctx, dt: number, density = 1): void {
     const W = this.devW;
     const H = this.devH;
-    const want = Math.round(((W * H) / 9000) * density);
+    const want = Math.round((this.cssArea() / 2250) * density);
     while (this.rain.length < want) this.rain.push({ x: Math.random() * W, y: Math.random() * H, l: 12 + Math.random() * 18, s: 900 + Math.random() * 500 });
     const slant = density > 1 ? 0.3 : 0.18;
     ctx.strokeStyle = 'rgba(170,190,220,0.35)';
@@ -1140,12 +1146,18 @@ export class Renderer {
     ctx.stroke();
   }
 
+  /** 画面の見た目の広さ（解像度の設定で、雨や雪の量が変わらないように） */
+  private cssArea(): number {
+    const d = this.cam.dpr || 1;
+    return (this.devW * this.devH) / (d * d);
+  }
+
   /** 雪（画面の上を、ゆれながら流れる） */
   private drawSnow(ctx: Ctx, dt: number): void {
     const W = this.devW;
     const H = this.devH;
     const dpr = this.cam.dpr;
-    const want = Math.round((W * H) / 6500);
+    const want = Math.round(this.cssArea() / 1625);
     while (this.snow.length < want) this.snow.push({ x: Math.random() * W, y: Math.random() * H, s: 40 + Math.random() * 80, r: 0.8 + Math.random() * 2.2, ph: Math.random() * 6.28 });
     ctx.fillStyle = 'rgba(232,240,255,0.72)';
     ctx.beginPath();
@@ -1171,7 +1183,7 @@ export class Renderer {
     const dpr = this.cam.dpr;
     const vx = Math.cos(a);
     const vy = Math.sin(a);
-    const want = Math.round((W * H) / 20000);
+    const want = Math.round(this.cssArea() / 5000);
     while (this.leaves.length < want)
       this.leaves.push({ x: Math.random() * W, y: Math.random() * H, s: 360 + Math.random() * 360, rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 12, size: 2.4 + Math.random() * 3.2, tone: Math.floor(Math.random() * 3), ph: Math.random() * 6.28 });
     const TONES = ['rgba(92,74,40,0.85)', 'rgba(110,58,30,0.85)', 'rgba(70,78,40,0.85)'];

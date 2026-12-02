@@ -49,6 +49,8 @@ export interface RunLog {
   shots: number;
   structuresBuilt: number;
   jackpots: number;
+  /** この挑戦を始める前の「最も長く生きた夜」（終わりの画面の「更新」に使う。古い保存には無い） */
+  bestBefore?: number;
 }
 
 export type WorldEvent =
@@ -179,6 +181,14 @@ export class World {
     if (fireMax > this.fire.max) this.fire.hp += fireMax - this.fire.max;
     this.fire.max = Math.max(20, fireMax);
     this.fire.hp = Math.min(this.fire.hp, this.fire.max);
+    // 「補強材」などで施設の耐久の倍率が変わったら、建っている施設にも効かせる（減っている割合はそのまま）
+    for (const s of this.structs) {
+      if (s.dead || s.type === 'mine') continue;
+      const max = Math.round(s.def.levels[s.level - 1].hp * this.stats.structHp);
+      if (max === s.maxHp || s.maxHp <= 0) continue;
+      s.hp = Math.max(1, Math.round((s.hp / s.maxHp) * max));
+      s.maxHp = max;
+    }
   }
 
   addMods(mods: Mod[]): void {
@@ -759,9 +769,17 @@ export class World {
     const x = (cx + 0.5) * CELL;
     const y = (cy + 0.5) * CELL;
     if (Math.hypot(x - CX, y - CY) > this.buildRadius) return false;
-    // 篝火の真横（1マス）はふさがない
-    if (Math.hypot(x - CX, y - CY) < FIRE_RADIUS + 26) return false;
+    // 篝火の真横（周りの1マス）はふさがない。篝火はマスの角にあるので、縦横それぞれの距離で見る
+    // （円の距離で見ると、いちばん近いマスでも 63 で、しきい値 60 に届かず効いていなかった）
+    if (Math.max(Math.abs(x - CX), Math.abs(y - CY)) < CELL * 1.6) return false;
     return true;
+  }
+
+  /** 保存から戻すときの置き場所の確認（建てるときの決まりが変わっても、前に建てたものは残す） */
+  canRestoreAt(cx: number, cy: number): boolean {
+    if (!Number.isInteger(cx) || !Number.isInteger(cy) || !inGrid(cx, cy)) return false;
+    const i = cellIndex(cx, cy);
+    return !this.map.blocked[i] && !this.isFireCell(i) && !this.structGrid[i];
   }
 
   placeStruct(type: StructId, cx: number, cy: number, def: import('./defs').StructDef, level = 1, hp?: number): Structure {
