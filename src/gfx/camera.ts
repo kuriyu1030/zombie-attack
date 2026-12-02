@@ -32,12 +32,14 @@ export class Camera {
     this.zoom = cssH / this.viewH;
   }
 
-  addTrauma(t: number): void {
+  /** 揺れを足す。実際に足した量を返す */
+  addTrauma(t: number): number {
     // 連射の爆発などで小さな揺れが続くときは、だんだん弱める（揺れっぱなしにしない）。
     // ボスの叩きつけのような大きな一撃は、そのまま揺らす
     const k = t >= 0.5 ? 1 : 1 / (1 + this.recent * 3);
     this.trauma = clamp(this.trauma + t * k, 0, 1);
     this.recent = Math.min(2, this.recent + t);
+    return t * k;
   }
 
   kick(dx: number, dy: number): void {

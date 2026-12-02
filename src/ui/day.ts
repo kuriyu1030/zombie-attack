@@ -18,6 +18,9 @@ const ui = (name: SoundName, vol = 0.6, rate = 1): void => audio.play(name, { vo
 
 type Tab = 'weapon' | 'blueprint' | 'base';
 
+/** パッドのボタン記号（パッドを使っているときだけ見える） */
+export const padKey = (label: string, cls = ''): HTMLElement => h('kbd', { class: 'pad-key pad-only' + (cls ? ' ' + cls : ''), text: label });
+
 export class DayUI {
   readonly root: HTMLElement;
   tool: StructId | null = null;
@@ -38,6 +41,9 @@ export class DayUI {
   private hold: ReturnType<typeof holdButton>;
   private shownMoney = 0;
   private toolHint: HTMLElement;
+  /** 選んだ施設の操作ボタン（パッドの X・Y から押す） */
+  private popUp: HTMLElement | null = null;
+  private popRepair: HTMLElement | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -64,7 +70,7 @@ export class DayUI {
     }
     this.popup = h('div', { class: 'struct-pop' });
     this.popup.addEventListener('pointerdown', (e) => e.stopPropagation());
-    this.startBtn = h('div', { class: 'start-night' }, h('div', { class: 'start-fill' }), h('span', { class: 'start-label', text: '夜を迎える' }), h('small', { text: '長押し' }));
+    this.startBtn = h('div', { class: 'start-night' }, h('div', { class: 'start-fill' }), h('span', { class: 'start-label', text: '夜を迎える' }), h('small', null, padKey('RT'), '長押し'));
     this.hold = holdButton(this.startBtn, 0.45, () => {
       ui('uiSelect', 0.8, 0.8);
       this.onStartNight();
@@ -87,7 +93,7 @@ export class DayUI {
       this.forecastEl,
       h('div', { class: 'day-money' }, h('i', { class: 'coin-ico' }), this.moneyEl),
       h('div', { class: 'shop' }, tabBar, this.shopBody),
-      h('div', { class: 'build-bar' }, this.buildBar, this.repairBtn),
+      h('div', { class: 'build-bar' }, padKey('LB', 'bb-lb'), this.buildBar, padKey('RB', 'bb-rb'), this.repairBtn),
       this.toolHint,
       this.popup,
       this.startBtn,
@@ -102,7 +108,7 @@ export class DayUI {
     this.selected = null;
     this.shownMoney = w.money;
     // 長押しボタンを作り直す（前の夜の状態を残さない）
-    const fresh = h('div', { class: 'start-night' }, h('div', { class: 'start-fill' }), h('span', { class: 'start-label', text: '夜を迎える' }), h('small', { text: '長押し' }));
+    const fresh = h('div', { class: 'start-night' }, h('div', { class: 'start-fill' }), h('span', { class: 'start-label', text: '夜を迎える' }), h('small', null, padKey('RT'), '長押し'));
     this.startBtn.replaceWith(fresh);
     this.startBtn = fresh;
     this.hold = holdButton(fresh, 0.45, () => {
@@ -257,6 +263,28 @@ export class DayUI {
     this.refresh();
   }
 
+  /** 施設を順に持ち替える（パッドの LB・RB、キーの Q・E） */
+  cycleTool(dir: 1 | -1): void {
+    const w = this.w;
+    if (!w) return;
+    const owned = STRUCT_ORDER.filter((id) => hasBlueprint(w, id));
+    if (owned.length === 0) return;
+    const i = this.tool ? owned.indexOf(this.tool) : -1;
+    const next = owned[i < 0 ? (dir > 0 ? 0 : owned.length - 1) : (i + dir + owned.length) % owned.length];
+    if (next !== this.tool) this.selectTool(next);
+  }
+
+  /** パッドの X: 選んだ施設を強化する */
+  padUpgrade(): void {
+    if (this.selected && this.popUp) this.popUp.click();
+  }
+
+  /** パッドの Y: 選んだ施設を直す。何も選んでいなければ、まとめて直す */
+  padRepair(): void {
+    if (this.selected) this.popRepair?.click();
+    else this.repairBtn.click();
+  }
+
   select(s: Structure | null): void {
     this.selected = s;
     if (s) this.tool = null;
@@ -305,7 +333,7 @@ export class DayUI {
     toggle(this.bpTile, 'ready', w.money >= cheapest);
     const rc = repairAllCost(w);
     this.repairBtn.innerHTML = '';
-    this.repairBtn.append(h('span', { text: 'まとめて直す' }), h('small', { text: rc > 0 ? yen(rc) : '直すものはない' }));
+    this.repairBtn.append(h('span', null, padKey('Y'), 'まとめて直す'), h('small', { text: rc > 0 ? yen(rc) : '直すものはない' }));
     toggle(this.repairBtn, 'disabled', rc <= 0);
 
     // 店
@@ -366,7 +394,12 @@ export class DayUI {
     // 道具の案内
     if (this.tool) {
       this.toolHint.innerHTML = '';
-      this.toolHint.append(h('b', { text: STRUCTS[this.tool].name }), h('span', { text: STRUCTS[this.tool].desc }), h('small', { text: 'クリックで置く ／ 右クリック・Esc でやめる' }));
+      this.toolHint.append(
+        h('b', { text: STRUCTS[this.tool].name }),
+        h('span', { text: STRUCTS[this.tool].desc }),
+        h('small', { class: 'kb-only', text: 'クリックで置く ／ 右クリック・Esc でやめる ／ Q・E で持ち替え' }),
+        h('small', { class: 'pad-only' }, padKey('A'), 'で置く ／ ', padKey('B'), 'でやめる ／ ', padKey('LB'), padKey('RB'), 'で持ち替え'),
+      );
       this.toolHint.classList.add('on');
     } else this.toolHint.classList.remove('on');
   }
@@ -384,6 +417,8 @@ export class DayUI {
   private buildPopup(): void {
     const w = this.w!;
     const s = this.selected;
+    this.popUp = null;
+    this.popRepair = null;
     if (!s || s.dead) {
       this.popup.classList.remove('on');
       return;
@@ -394,6 +429,20 @@ export class DayUI {
     const rep = repairCost(w, s);
     const ref = refund(s);
     this.popup.innerHTML = '';
+    this.popUp =
+      up > 0
+        ? btn(h('span', null, h('span', null, padKey('X'), '強化'), h('small', { text: yen(up) })), () => {
+            if (upgrade(w, s)) this.refresh();
+            else ui('error', 0.4);
+          }, 'pop-btn' + (w.money < up ? ' disabled' : ''))
+        : null;
+    this.popRepair =
+      rep > 0
+        ? btn(h('span', null, h('span', null, padKey('Y'), s.type === 'mine' ? '仕掛け直す' : '直す'), h('small', { text: yen(rep) })), () => {
+            if (repair(w, s)) this.refresh();
+            else ui('error', 0.4);
+          }, 'pop-btn' + (w.money < rep ? ' disabled' : ''))
+        : null;
     const hpRatio = s.type === 'mine' ? (s.armed ? 1 : 0) : s.hp / s.maxHp;
     this.popup.append(
       h('div', { class: 'pop-head' }, h('b', { text: name }), h('span', { class: 'pop-lv', text: `Lv${s.level}` })),
@@ -401,18 +450,8 @@ export class DayUI {
       h(
         'div',
         { class: 'pop-actions' },
-        up > 0
-          ? btn(h('span', null, '強化', h('small', { text: yen(up) })), () => {
-              if (upgrade(w, s)) this.refresh();
-              else ui('error', 0.4);
-            }, 'pop-btn' + (w.money < up ? ' disabled' : ''))
-          : h('div', { class: 'pop-btn dim', text: '最大' }),
-        rep > 0
-          ? btn(h('span', null, s.type === 'mine' ? '仕掛け直す' : '直す', h('small', { text: yen(rep) })), () => {
-              if (repair(w, s)) this.refresh();
-              else ui('error', 0.4);
-            }, 'pop-btn' + (w.money < rep ? ' disabled' : ''))
-          : null,
+        this.popUp ?? h('div', { class: 'pop-btn dim', text: '最大' }),
+        this.popRepair,
         btn(h('span', null, '撤去', h('small', { text: `+${yen(ref)}` })), () => {
           sell(w, s);
           this.selected = null;
@@ -431,7 +470,8 @@ export class DayUI {
     this.shownMoney += diff * Math.min(1, dt * 12);
     if (Math.abs(w.money - this.shownMoney) < 1) this.shownMoney = w.money;
     setText(this.moneyEl, yen(this.shownMoney));
-    this.hold.update(dt, input.isDown('confirm') && !input.keys.has('Space'));
+    // Enter か、パッドの RT の長押しでも夜を迎える（A は指先のクリックに使う）
+    this.hold.update(dt, input.keys.has('Enter') || input.keys.has('NumpadEnter') || input.padHeld(7));
     // 施設の操作パネルを施設の上に置く
     const s = this.selected;
     if (s && !s.dead) {

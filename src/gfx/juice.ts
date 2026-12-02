@@ -1,4 +1,5 @@
 import { audio } from '../audio/engine';
+import { input } from '../core/input';
 import type { SoundName } from '../audio/sfx';
 import { fx } from '../core/rng';
 import type { Camera } from './camera';
@@ -85,7 +86,9 @@ export class Juice {
   }
 
   shake(t: number): void {
-    this.cam.addTrauma(t * this.shakeMul);
+    const e = this.cam.addTrauma(t * this.shakeMul);
+    // パッドも震わせる（小さな揺れは震わせない）
+    if (e >= 0.06) input.rumble(e * 1.1, e * 1.4, 70 + e * 260);
   }
 
   stop(t: number): void {

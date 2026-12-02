@@ -57,6 +57,16 @@ export class AudioEngine {
   volMusic = 0.6;
   volAmb = 0.8;
 
+  /** 効果音を先に作っておく。OfflineAudioContext だけを使うので、ユーザー操作の前でもできる */
+  prepare(): void {
+    if (!this.rendering) this.rendering = this.renderAll();
+  }
+
+  /** 音が鳴らせる状態か（ブラウザは、ページを一度押すまで鳴らさせない） */
+  get running(): boolean {
+    return this.ctx?.state === 'running';
+  }
+
   /** ユーザー操作のあとに呼ぶ（ブラウザの自動再生制限のため） */
   unlock(): void {
     if (!this.ctx) {
@@ -79,7 +89,7 @@ export class AudioEngine {
       comp.connect(this.master);
       this.master.connect(this.ctx.destination);
       this.applyVolumes();
-      this.rendering = this.renderAll();
+      this.prepare();
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
   }

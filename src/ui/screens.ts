@@ -13,6 +13,8 @@ import { h, kanji, setText, yen } from './dom';
 
 export interface Screen {
   el: HTMLElement;
+  /** パッドの操作を画面が自分で受ける（PadNav を使わない） */
+  padSelf?: boolean;
   update?(dt: number): void;
   destroy?(): void;
 }
@@ -45,18 +47,18 @@ class MenuNav {
     const list = this.items().filter((e) => !e.classList.contains('disabled') && !e.classList.contains('hide'));
     if (list.length === 0) return;
     let moved = false;
-    if (input.wasPressed('down') || input.keyPressed('KeyS')) {
+    if (input.keyPressed('ArrowDown') || input.keyPressed('KeyS') || input.nav.down) {
       this.idx = (this.idx + 1) % list.length;
       moved = true;
     }
-    if (input.wasPressed('up') || input.keyPressed('KeyW')) {
+    if (input.keyPressed('ArrowUp') || input.keyPressed('KeyW') || input.nav.up) {
       this.idx = (this.idx - 1 + list.length) % list.length;
       moved = true;
     }
     if (this.idx >= list.length) this.idx = 0;
     if (moved) ui('uiMove', 0.3);
     list.forEach((e, i) => e.classList.toggle('focus', i === this.idx));
-    if (input.keyPressed('Enter') || input.keyPressed('NumpadEnter') || input.keyPressed('Space')) list[this.idx].click();
+    if (input.keyPressed('Enter') || input.keyPressed('NumpadEnter') || input.keyPressed('Space') || input.padTap(0)) list[this.idx].click();
   }
 }
 
@@ -66,8 +68,11 @@ class MenuNav {
 
 export class TitleScreen implements Screen {
   el: HTMLElement;
+  padSelf = true;
   private nav: MenuNav;
   private menu: HTMLElement;
+  /** 音が鳴るまで出しておく一言 */
+  private cue: HTMLElement;
 
   constructor(
     hasSave: { night: number } | null,
@@ -91,6 +96,8 @@ export class TitleScreen implements Screen {
     this.menu = h('div', { class: 'title-menu' }, ...items);
     this.nav = new MenuNav(() => items);
     const best = meta.records.bestNight;
+    // パッドのボタンでは、ブラウザが音を鳴らし始めさせない
+    this.cue = h('div', { class: 'sound-cue' }, h('span', { class: 'kb-only', text: 'どこかを押すと、音が鳴る。' }), h('span', { class: 'pad-only', text: '音は、一度クリックかキーを押すと鳴る。' }));
     this.el = h(
       'div',
       { class: 'screen title-screen' },
@@ -101,9 +108,22 @@ export class TitleScreen implements Screen {
         h('div', { class: 'title-sub', text: '火を絶やすな。' }),
       ),
       h('div', { class: 'title-left' }, this.menu, best > 0 ? h('div', { class: 'title-best' }, '最高 ', h('b', { text: `第${kanji(best)}夜` })) : null),
+      this.cue,
       h(
         'div',
-        { class: 'title-keys' },
+        { class: 'title-keys pad-only' },
+        h('span', null, h('kbd', { text: '左スティック' }), '移動'),
+        h('span', null, h('kbd', { text: '右スティック' }), '狙う'),
+        h('span', null, h('kbd', { text: 'RT' }), '撃つ'),
+        h('span', null, h('kbd', { text: 'LT・A' }), 'ダッシュ'),
+        h('span', null, h('kbd', { text: 'X' }), '装填'),
+        h('span', null, h('kbd', { text: 'Y' }), '手榴弾'),
+        h('span', null, h('kbd', { text: 'LB・RB' }), '武器'),
+        h('span', null, h('kbd', { text: 'START' }), '一時停止'),
+      ),
+      h(
+        'div',
+        { class: 'title-keys kb-only' },
         h('span', null, h('kbd', { text: 'WASD' }), '移動'),
         h('span', null, h('kbd', { text: 'マウス' }), '狙う・撃つ'),
         h('span', null, h('kbd', { text: 'Space' }), 'ダッシュ'),
@@ -116,6 +136,7 @@ export class TitleScreen implements Screen {
 
   update(): void {
     this.nav.update();
+    this.cue.classList.toggle('on', !audio.running);
   }
 }
 
@@ -125,6 +146,7 @@ export class TitleScreen implements Screen {
 
 export class ResultsScreen implements Screen {
   el: HTMLElement;
+  padSelf = true;
   private rows: { el: HTMLElement; num: HTMLElement; target: number; fmt: (v: number) => string; sound: boolean }[] = [];
   private t = 0;
   private idx = 0;
@@ -322,6 +344,7 @@ class Reel {
 
 export class SlotScreen implements Screen {
   el: HTMLElement;
+  padSelf = true;
   private reels: Reel[] = [];
   private next = 0;
   private auto = false;
@@ -627,6 +650,7 @@ export class CardsScreen implements Screen {
 
 export class PauseScreen implements Screen {
   el: HTMLElement;
+  padSelf = true;
   private nav: MenuNav;
 
   constructor(cb: { resume: () => void; settings: () => void; quit: () => void }, night: number, day: boolean) {
@@ -742,6 +766,7 @@ export interface GameOverInfo {
 
 export class GameOverScreen implements Screen {
   el: HTMLElement;
+  padSelf = true;
   private nav: MenuNav;
 
   constructor(info: GameOverInfo, cb: { retry: () => void; title: () => void }) {

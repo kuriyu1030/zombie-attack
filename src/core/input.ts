@@ -20,6 +20,8 @@ export type Action =
   | 'confirm'
   | 'cancel';
 
+export type NavDir = 'up' | 'down' | 'left' | 'right';
+
 const KEY_BINDS: Record<Action, string[]> = {
   up: ['KeyW', 'ArrowUp'],
   down: ['KeyS', 'ArrowDown'],
@@ -43,10 +45,11 @@ const KEY_BINDS: Record<Action, string[]> = {
   cancel: ['Escape', 'Backspace'],
 };
 
-/** ゲームパッド（標準マッピング）のボタン割り当て */
+/** ゲームパッド（標準マッピング）のボタン割り当て
+ *  RT 撃つ／LT・A ダッシュ／LB・RB 持ち替え／X 装填／Y 手榴弾／START 一時停止 */
 const PAD_BINDS: Partial<Record<Action, number[]>> = {
   fire: [7],
-  dash: [6, 5, 0],
+  dash: [6, 0],
   reload: [2],
   grenade: [3],
   pause: [9],
@@ -90,6 +93,14 @@ export class Input {
   padAimY = 0;
   private padButtons: boolean[] = [];
   private padPressed: boolean[] = [];
+  private padReleased: boolean[] = [];
+  /** メニュー用の方向（十字キーと左スティック。押し続けるとくり返す） */
+  nav = { up: false, down: false, left: false, right: false };
+  private navDir: NavDir | null = null;
+  private navNext = 0;
+  private pad: Gamepad | null = null;
+  private rumbleUntil = 0;
+  private rumbleStrong = 0;
 
   /** DOM の画面が前面にあるときは false（ゲーム操作を止める） */
   gameFocus = true;
@@ -144,7 +155,9 @@ export class Input {
   clear(): void {
     this.keys.clear();
     this.mouseDown[0] = this.mouseDown[1] = this.mouseDown[2] = false;
-    this.padButtons = [];
+    // パッドのボタンは押したままの状態を残す（消すと、押しっぱなしのボタンが「押した瞬間」に化ける）
+    this.padPressed = [];
+    this.padReleased = [];
   }
 
   /** 毎フレームの最初に呼ぶ（ゲームパッドの読み取り） */
@@ -157,8 +170,10 @@ export class Input {
         break;
       }
     }
+    this.pad = pad;
     if (!pad) {
       this.padMoveX = this.padMoveY = this.padAimX = this.padAimY = 0;
+      this.navDir = null;
       return;
     }
     const dz = (v: number): number => (Math.abs(v) < 0.18 ? 0 : v);
@@ -173,11 +188,65 @@ export class Input {
         this.padPressed[i] = true;
         this.lastDevice = 'pad';
       }
+      if (!down && this.padButtons[i]) this.padReleased[i] = true;
       this.padButtons[i] = down;
     }
     if (Math.abs(this.padMoveX) + Math.abs(this.padMoveY) + Math.abs(this.padAimX) + Math.abs(this.padAimY) > 0.4) {
       this.lastDevice = 'pad';
     }
+    // メニュー用の方向。倒した瞬間に一度、押し続けると少し待ってからくり返す
+    let dir: NavDir | null = null;
+    const sx = pad.axes[0] ?? 0;
+    const sy = pad.axes[1] ?? 0;
+    if (this.padButtons[12]) dir = 'up';
+    else if (this.padButtons[13]) dir = 'down';
+    else if (this.padButtons[14]) dir = 'left';
+    else if (this.padButtons[15]) dir = 'right';
+    else if (Math.hypot(sx, sy) > 0.6) dir = Math.abs(sx) > Math.abs(sy) ? (sx > 0 ? 'right' : 'left') : sy > 0 ? 'down' : 'up';
+    const now = performance.now();
+    if (dir !== this.navDir) {
+      this.navDir = dir;
+      if (dir) {
+        this.nav[dir] = true;
+        this.navNext = now + 380;
+      }
+    } else if (dir && now >= this.navNext) {
+      this.nav[dir] = true;
+      this.navNext = now + 110;
+    }
+  }
+
+  /** パッドのボタンを押した瞬間か（0:A 1:B 2:X 3:Y 4:LB 5:RB 6:LT 7:RT 8:BACK 9:START 12-15:十字） */
+  padTap(i: number): boolean {
+    return !!this.padPressed[i];
+  }
+
+  padHeld(i: number): boolean {
+    return !!this.padButtons[i];
+  }
+
+  padUp(i: number): boolean {
+    return !!this.padReleased[i];
+  }
+
+  /** パッドから押したことにする（昼の指先でのクリックと、B の「もどる」） */
+  pressMouse(btn: number): void {
+    this.mousePressed[btn] = true;
+  }
+
+  pressKey(code: string): void {
+    this.pressedKeys.add(code);
+  }
+
+  /** 振動（対応しているパッドだけ）。強いものが鳴っているあいだは、弱いもので上書きしない */
+  rumble(strong: number, weak: number, ms: number): void {
+    const act = (this.pad as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> } }) | null)?.vibrationActuator;
+    if (!act?.playEffect || this.lastDevice !== 'pad') return;
+    const now = performance.now();
+    if (now < this.rumbleUntil && strong < this.rumbleStrong) return;
+    this.rumbleUntil = now + ms;
+    this.rumbleStrong = strong;
+    act.playEffect('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strong), weakMagnitude: Math.min(1, weak) }).catch(() => undefined);
   }
 
   isDown(a: Action): boolean {
@@ -237,6 +306,8 @@ export class Input {
     this.mousePressed[0] = this.mousePressed[1] = this.mousePressed[2] = false;
     this.mouseReleased[0] = this.mouseReleased[1] = this.mouseReleased[2] = false;
     this.padPressed = [];
+    this.padReleased = [];
+    this.nav.up = this.nav.down = this.nav.left = this.nav.right = false;
     this.wheel = 0;
   }
 

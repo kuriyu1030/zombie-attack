@@ -1,4 +1,6 @@
 import { audio } from '../audio/engine';
+import { PadNav } from '../ui/padnav';
+import { PadPointer } from '../ui/padpointer';
 import { checkFeats, type FeatAt } from './feats';
 import { FeatToasts, JournalScreen } from '../ui/journal';
 import { updateWeather } from './weather';
@@ -47,6 +49,15 @@ import { LegacyScreen, SurvivorScreen } from '../ui/camp';
 
 type Mode = 'boot' | 'title' | 'night' | 'dawn' | 'results' | 'slot' | 'cards' | 'day' | 'fall' | 'gameover';
 
+/** パッドを使っているときの案内（無いものは HINTS と同じ） */
+const PAD_HINTS: Record<string, string> = {
+  move: '左スティックで動く。右スティックで狙い、RT で撃つ。',
+  dash: 'LT か A でダッシュ。踏み込む一瞬は、何にも当たらない。',
+  build: 'LB・RB で柵を選び、A で地面に置く。',
+  start: '支度ができたら、RT を長押しして夜を迎える。',
+  grenade: 'Y で手榴弾を投げる。',
+};
+
 const HINTS: Record<string, string> = {
   move: 'WASD で動く。マウスで狙い、左クリックで撃つ。',
   dash: 'Space でダッシュ。踏み込む一瞬は、何にも当たらない。',
@@ -80,6 +91,8 @@ export class Game {
   private screenLayer: HTMLElement;
   private modalLayer: HTMLElement;
   private featToasts: FeatToasts;
+  private padNav: PadNav;
+  private padPointer: PadPointer;
   private app: HTMLElement;
 
   world: World;
@@ -126,6 +139,8 @@ export class Game {
     this.modalLayer = h('div', { class: 'modals' });
     uiRoot.append(this.screenLayer, this.modalLayer);
     this.featToasts = new FeatToasts(uiRoot);
+    this.padNav = new PadNav(uiRoot);
+    this.padPointer = new PadPointer(uiRoot);
     this.applySettings();
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -142,6 +157,9 @@ export class Game {
     };
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', unlock);
+    // 音の素材は先に作っておく（押した瞬間から鳴らせるように）
+    audio.prepare();
+    void music.prepare();
   }
 
   private newSeed(): number {
@@ -437,9 +455,14 @@ export class Game {
     this.hintQueue.push({ key, at });
   }
 
+  /** 案内の文（パッドを使っているときは、パッドの言い方で） */
+  private hintText(key: string): string | undefined {
+    return (input.lastDevice === 'pad' ? PAD_HINTS[key] : undefined) ?? HINTS[key];
+  }
+
   private showHint(key: string): void {
     if (this.meta.seenHints.includes(key)) return;
-    const text = HINTS[key];
+    const text = this.hintText(key);
     if (!text) return;
     this.meta.seenHints.push(key);
     saveMeta(this.meta);
@@ -788,7 +811,8 @@ export class Game {
     if (this.meta.seenHints.includes(key)) return;
     this.meta.seenHints.push(key);
     saveMeta(this.meta);
-    this.hud.hint(HINTS[key], 8);
+    const text = this.hintText(key);
+    if (text) this.hud.hint(text, 8);
   }
 
   private updateDay(dt: number): void {
@@ -798,8 +822,15 @@ export class Game {
     this.juice.ly = CY;
     updateStructures(w, dt);
     updatePickups(w, dt, true);
-    // カメラ（WASD で少し動かせる）
-    const mv = input.moveVector();
+    // カメラ（WASD で少し動かせる。パッドは右スティックと、指先を画面の端で押し続けたとき）
+    let mv: { x: number; y: number };
+    if (input.lastDevice === 'pad') {
+      const r = this.padPointer.update(dt, this.day.root);
+      mv = { x: (r.scrolled ? 0 : input.padAimX) + r.px, y: (r.scrolled ? 0 : input.padAimY) + r.py };
+    } else {
+      this.padPointer.hide();
+      mv = input.moveVector();
+    }
     const lim = w.unlocked.has('ab:expand') ? 520 : 400;
     this.pan.x = clamp(this.pan.x + mv.x * 700 * dt, -lim, lim);
     this.pan.y = clamp(this.pan.y + mv.y * 700 * dt, -lim, lim);
@@ -811,6 +842,15 @@ export class Game {
     for (const id of STRUCT_ORDER) {
       const k = STRUCTS[id].hotkey;
       if (input.keyPressed(`Digit${k}`) || input.keyPressed(`Numpad${k}`)) this.day.selectTool(id);
+    }
+    // 持ち替え（パッドの LB・RB、キーの Q・E）と、パッドの X 強化・Y 直す・START 一時停止
+    if (input.padTap(5) || input.keyPressed('KeyE')) this.day.cycleTool(1);
+    if (input.padTap(4) || input.keyPressed('KeyQ')) this.day.cycleTool(-1);
+    if (input.padTap(2)) this.day.padUpgrade();
+    if (input.padTap(3)) this.day.padRepair();
+    if (input.padTap(9)) {
+      this.pause();
+      return;
     }
     const cancel = input.keyPressed('Escape') || input.mouseWasPressed(2);
     if (cancel) {
@@ -975,10 +1015,15 @@ export class Game {
   // ---------------------------------------------------------------- 毎ステップ
   update(dt: number): void {
     input.poll();
+    // パッドで画面を動かす（自分で動かす画面は除く）。昼の指先は updateDay で動かす
+    document.body.classList.toggle('pad', input.lastDevice === 'pad');
+    const front = this.modal ?? this.screen;
+    this.padNav.update(front && !front.padSelf ? front.el : null);
+    if (this.mode !== 'day' || this.paused) this.padPointer.hide();
     this.modeT += this.paused ? 0 : dt;
     if (this.modal) this.modal.update?.(dt);
     if (this.paused) {
-      if (input.keyPressed('Escape') || input.keyPressed('KeyP')) {
+      if (input.keyPressed('Escape') || input.keyPressed('KeyP') || input.padTap(9)) {
         if (this.modal instanceof PauseScreen) this.resume();
       }
       input.endStep();

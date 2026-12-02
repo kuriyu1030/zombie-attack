@@ -2847,7 +2847,8 @@ input[type='range']::-moz-range-thumb {
   box-shadow: 0 0 0 2px rgba(42, 36, 28, 0.35);
 }
 
-.surv:hover {
+.surv:hover,
+.surv.pad-focus {
   transform: translateY(-4px) rotate(0deg);
 }
 
@@ -3462,4 +3463,199 @@ input[type='range']::-moz-range-thumb {
 .journal .menu-item:hover,
 .journal .menu-item.focus {
   color: #8a2a1a;
+}
+
+/* ------------------------------------------------------------------ ゲームパッド */
+body:not(.pad) .pad-only {
+  display: none !important;
+}
+
+body.pad .kb-only {
+  display: none !important;
+}
+
+/* 数字キーの札は、パッドでは使わないので消す */
+body.pad .bt-key,
+body.pad .card-key {
+  display: none;
+}
+
+/* ボタン記号の札 */
+.pad-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-right: 5px;
+  font-family: var(--f-head);
+  font-weight: 400;
+  font-size: 10px;
+  font-style: normal;
+  letter-spacing: 0;
+  line-height: 1;
+  color: #15110e;
+  background: var(--bone);
+  border: none;
+  border-radius: 9px;
+  opacity: 1;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
+.pad-key + .pad-key {
+  margin-left: -1px;
+}
+
+.build-bar > .pad-key {
+  align-self: center;
+  margin: 0;
+  opacity: 0.85;
+}
+
+/* 選んでいるもの（四隅の括弧） */
+.pad-ring {
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 80;
+  opacity: 0;
+  transition:
+    transform 0.09s ease-out,
+    width 0.09s ease-out,
+    height 0.09s ease-out,
+    opacity 0.15s;
+}
+
+.pad-ring.on {
+  opacity: 1;
+}
+
+.pad-ring i {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--ember);
+  animation: pad-ring 0.9s ease-in-out infinite alternate;
+}
+
+.pad-ring i:nth-child(1) {
+  left: 0;
+  top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  --dx: -2px;
+  --dy: -2px;
+}
+
+.pad-ring i:nth-child(2) {
+  right: 0;
+  top: 0;
+  border-left: 0;
+  border-bottom: 0;
+  --dx: 2px;
+  --dy: -2px;
+}
+
+.pad-ring i:nth-child(3) {
+  left: 0;
+  bottom: 0;
+  border-right: 0;
+  border-top: 0;
+  --dx: -2px;
+  --dy: 2px;
+}
+
+.pad-ring i:nth-child(4) {
+  right: 0;
+  bottom: 0;
+  border-left: 0;
+  border-top: 0;
+  --dx: 2px;
+  --dy: 2px;
+}
+
+@keyframes pad-ring {
+  to {
+    transform: translate(var(--dx), var(--dy));
+  }
+}
+
+/* 昼の指先 */
+.pad-pointer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 81;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.pad-pointer.on {
+  opacity: 1;
+}
+
+.pad-pointer::before {
+  content: '';
+  position: absolute;
+  left: -7px;
+  top: -7px;
+  width: 14px;
+  height: 14px;
+  background: var(--ember);
+  border: 2px solid #15110e;
+  transform: rotate(45deg);
+  transition: transform 0.12s;
+}
+
+.pad-pointer::after {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: -16px;
+  width: 32px;
+  height: 32px;
+  border: 1px solid rgba(255, 154, 60, 0.5);
+  border-radius: 50%;
+  transition: transform 0.12s;
+}
+
+.pad-pointer.over::before {
+  transform: rotate(45deg) scale(0.7);
+}
+
+.pad-pointer.over::after {
+  transform: scale(0.6);
+}
+
+/* 指したカード・長押しボタン */
+.card.flipped.pad-focus {
+  transform: translateY(-10px);
+}
+
+.start-night.pad-hover {
+  border-color: var(--ember);
+}
+
+/* 音が鳴るまでの一言（ブラウザは、ページを一度押すまで音を出させない） */
+.sound-cue {
+  position: absolute;
+  left: 8vw;
+  bottom: 58px;
+  font-family: var(--f-hand);
+  font-size: 14px;
+  color: var(--bone-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s;
+}
+
+.sound-cue.on {
+  opacity: 1;
+  transition-delay: 1.4s;
 }
