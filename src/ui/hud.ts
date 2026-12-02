@@ -1,7 +1,7 @@
 import { clamp } from '../core/math';
 import { CX, CY, PLAY_RADIUS } from '../game/constants';
 import { BOSS_INFO, isBossKind } from '../game/defs';
-import type { Director } from '../game/director';
+import { WEATHER_INFO, type Director, type Weather } from '../game/director';
 import { WEAPONS } from '../game/weapons';
 import type { World } from '../game/world';
 import { h, kanji, setStyle, setText, toggle, yen } from './dom';
@@ -33,6 +33,7 @@ export class Hud {
   private hpNum: HTMLElement;
   private dashFill: HTMLElement;
   private nightLabel: HTMLElement;
+  private weatherTag: HTMLElement;
   private moon: SVGCircleElement;
   private moonTrail: SVGPathElement;
   private coins: HTMLElement;
@@ -107,7 +108,8 @@ export class Hud {
     sun.setAttribute('class', 'dawn-dot');
     svg.append(arc, this.moonTrail, sun, this.moon);
     this.nightLabel = h('div', { class: 'night-label' });
-    const nightBox = h('div', { class: 'hud-night' }, this.nightLabel, svg as unknown as Node);
+    this.weatherTag = h('div', { class: 'night-weather' });
+    const nightBox = h('div', { class: 'hud-night' }, this.nightLabel, svg as unknown as Node, this.weatherTag);
 
     this.coins = h('span', { class: 'coin-num' });
     this.coinBox = h('div', { class: 'hud-coins' }, h('i', { class: 'coin-ico' }), this.coins);
@@ -199,6 +201,7 @@ export class Hud {
 
     // 夜
     setText(this.nightLabel, `第${kanji(w.night)}夜`);
+    setText(this.weatherTag, w.weather !== 'clear' ? (WEATHER_INFO[w.weather as Weather]?.name ?? '') : '');
     const t = d ? d.progress : 0;
     const bx = (1 - t) * (1 - t) * 10 + 2 * (1 - t) * t * 110 + t * t * 210;
     const by = (1 - t) * (1 - t) * 40 + 2 * (1 - t) * t * -10 + t * t * 40;

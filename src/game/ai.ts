@@ -1,4 +1,5 @@
 import { angleDamp, damp, dist2 } from '../core/math';
+import { burnMul } from './weather';
 import { fx } from '../core/rng';
 import { PT } from '../gfx/particles';
 import { CX, CY, FIRE_RADIUS, PLAY_RADIUS, cellIndex, toCell, inGrid } from './constants';
@@ -37,7 +38,7 @@ export function updateZombies(w: World, dt: number): void {
     // 燃焼
     if (z.burn > 0) {
       z.burn -= dt;
-      const d = z.burnDps * dt;
+      const d = z.burnDps * dt * burnMul(w);
       z.hp -= d;
       if (fx.chance(dt * 14)) {
         w.juice.particles.spawn(PT.FIRE, z.x + fx.range(-z.r, z.r) * 0.6, z.y + fx.range(-z.r, z.r) * 0.6, 0, -30, fx.range(0.25, 0.45), fx.range(6, 10));

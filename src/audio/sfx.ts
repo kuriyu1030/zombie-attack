@@ -38,6 +38,8 @@ function brown(): AudioBuffer {
 function noise(ctx: OAC, t0: number, dur: number, kind: 'white' | 'brown' = 'white'): AudioBufferSourceNode {
   const s = ctx.createBufferSource();
   s.buffer = kind === 'white' ? white() : brown();
+  // 素材は3秒。長い音でも途切れないよう、くり返して鳴らす
+  s.loop = true;
   s.start(t0, Math.random() * 1.5, dur + 0.05);
   return s;
 }
@@ -591,6 +593,59 @@ export const RECIPES = {
       groanVoice(c, o, 0.05, 1.9, 93, 8);
       chain(noise(c, 0, 2.0, 'brown'), filt(c, 'lowpass', 500, 0.7), env(c, 0, 0.2, 1.8, 0.9), drive(c, 3), o);
       chain(osc(c, 'sine', 45, 30, 0, 2.0), env(c, 0, 0.2, 1.8, 0.9), o);
+    },
+  },
+  thunder: {
+    dur: 3.6,
+    variants: 3,
+    gain: 1.0,
+    build: (c: OAC, o: AudioNode) => {
+      // 裂ける音 → 長く転がる低い音
+      chain(noise(c, 0, 0.25), filt(c, 'highpass', 1800, 0.7), env(c, 0, 0.002, 0.22, 0.9), o);
+      for (let i = 0; i < 18; i++) click(c, o, rnd(0, 0.2), rnd(1500, 6000), rnd(0.3, 0.7), 0.012);
+      chain(noise(c, 0.02, 3.4, 'brown'), filt(c, 'lowpass', 900, 0.8, 90, 0.02, 2.6), env(c, 0.02, 0.06, 3.2, 1.3), drive(c, 1.6), o);
+      for (let i = 0; i < 4; i++) {
+        const t = rnd(0.3, 2.2);
+        chain(noise(c, t, 0.9, 'brown'), filt(c, 'lowpass', rnd(180, 320), 0.9), env(c, t, 0.08, 0.8, rnd(0.4, 0.8)), o);
+      }
+      chain(osc(c, 'sine', 55, 32, 0, 2.4), env(c, 0, 0.05, 2.3, 0.7), o);
+    },
+  },
+  strikeWarn: {
+    dur: 1.1,
+    variants: 2,
+    gain: 0.5,
+    build: (c: OAC, o: AudioNode) => {
+      // 落ちる前の、ちりちりした音（だんだん密になる）
+      for (let i = 0; i < 40; i++) {
+        const t = 1.0 * Math.sqrt(Math.random());
+        click(c, o, t, rnd(2500, 8000), rnd(0.1, 0.25) * (0.4 + t), 0.006);
+      }
+      chain(noise(c, 0, 1.0), filt(c, 'highpass', 3000, 0.7), env(c, 0, 0.9, 0.12, 0.25), o);
+    },
+  },
+  wind: {
+    dur: 4.0,
+    variants: 1,
+    gain: 0.45,
+    build: (c: OAC, o: AudioNode) => {
+      // うなる風（帯域をゆっくり上げ下げして、始めと終わりをそろえる）
+      for (const [f0, f1, q, v] of [
+        [320, 620, 1.6, 0.9],
+        [900, 1500, 2.4, 0.35],
+      ] as const) {
+        const b = c.createBiquadFilter();
+        b.type = 'bandpass';
+        b.Q.value = q;
+        b.frequency.setValueAtTime(f0, 0);
+        b.frequency.linearRampToValueAtTime(f1, 1.6);
+        b.frequency.linearRampToValueAtTime(f0 * 1.1, 2.7);
+        b.frequency.linearRampToValueAtTime(f0, 4.0);
+        const g = c.createGain();
+        g.gain.value = v;
+        chain(noise(c, 0, 4.0), b, g, o);
+      }
+      chain(noise(c, 0, 4.0, 'brown'), filt(c, 'lowpass', 260, 0.6), o);
     },
   },
   zap: {

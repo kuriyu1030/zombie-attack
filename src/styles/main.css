@@ -3155,3 +3155,72 @@ input[type='range']::-moz-range-thumb {
 .bp-tile.on .bt-lock {
   color: var(--ink);
 }
+
+/* 予報: 天候の効き目・風・血の月まで */
+.fc-wrow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fc-effects {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  margin-top: 3px;
+  font-family: var(--f-hand);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.fc-eff i {
+  font-style: normal;
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+.fc-eff.good {
+  color: #2e5628;
+}
+
+.fc-eff.bad {
+  color: #9a2a1e;
+}
+
+.fc-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fc-next {
+  color: #8a2a1a;
+  white-space: nowrap;
+}
+
+.fc-compass .wind {
+  stroke: #3e5f86;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
+.fc-compass .wind-head {
+  fill: #3e5f86;
+}
+
+.night-weather {
+  margin-top: -8px;
+  font-family: var(--f-hand);
+  font-size: 14px;
+  letter-spacing: 0.3em;
+  color: rgba(233, 225, 207, 0.78);
+  text-shadow:
+    0 1px 0 #000,
+    0 0 10px rgba(0, 0, 0, 0.8);
+}
+
+.night-weather:empty {
+  display: none;
+}

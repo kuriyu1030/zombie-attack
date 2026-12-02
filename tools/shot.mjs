@@ -1,6 +1,6 @@
 // 画面の自動撮影（見た目の確認用）
 // 使い方: node tools/shot.mjs [場面...]   例) node tools/shot.mjs title night day
-// 場面: title / night / fight / day / results / slot / cards / over / boss / camp / legacy / zoo / towers
+// 場面: title / night / fight / day / results / slot / cards / over / boss / camp / legacy / zoo / towers / weather
 // 画像は screenshots/ に保存される（リポジトリには入れない）
 import { mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -115,15 +115,17 @@ const scenes = {
     await sleep(1200);
     // ALL_BP=1 で設計図を全部持たせる。TAB=blueprint などで店の棚を選ぶ
     await page.evaluate(
-      (allBp, tab) => {
+      (allBp, tab, weather) => {
         const k = window.__kgr;
         k.money(900);
         if (allBp) for (const id of Object.keys(k.structs)) k.world().unlocked.add('bp:' + id);
         if (tab) k.game.day.tab = tab;
+        if (weather) k.weather(weather);
         k.game.day.refresh();
       },
       !!process.env.ALL_BP,
       process.env.TAB ?? '',
+      process.env.WEATHER ?? '',
     );
     await page.keyboard.press('Digit1');
     await page.mouse.move(W * 0.56, H * 0.36);
@@ -192,6 +194,43 @@ const scenes = {
       for (let i = 0; i < 3; i++) g.render(1, 1 / 60);
     });
     await sleep(300);
+  },
+  // 天候の夜（WEATHER=storm / wind / snow / fireflies / rain / fog ...）
+  async weather(page) {
+    const name = process.env.WEATHER ?? 'storm';
+    await page.evaluate((name) => {
+      const k = window.__kgr;
+      k.game.startNewRun();
+      const w = k.world();
+      w.night = 9;
+      k.weather(name);
+      k.game.startNight();
+      w.player.hp = w.stats.maxHp = 9999;
+      k.weapons();
+      w.player.weapon = 4;
+    }, name);
+    await sleep(1500);
+    await page.evaluate((name) => {
+      const k = window.__kgr;
+      const w = k.world();
+      document.querySelectorAll('.banner').forEach((e) => e.remove());
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2;
+        const r = 260 + (i % 4) * 60;
+        const z = w.spawnZombie(i % 6 === 0 ? 'runner' : 'walker', 1200 + Math.cos(a) * r, 1200 + Math.sin(a) * r * 0.8);
+        z.spawnT = 1;
+        if (name === 'wind' && i % 5 === 0) {
+          z.burn = 4;
+          z.burnDps = 3;
+        }
+      }
+      if (name === 'storm') w.stormT = 0.2;
+      if (name === 'snow') {
+        w.player.x = 1200 + 640;
+        w.player.y = 1200 + 60;
+      }
+    }, name);
+    await sleep(Number(process.env.WEATHER_WAIT ?? 2600));
   },
   // 新しい施設が働いているところ
   async towers(page) {

@@ -1,5 +1,5 @@
 // 自動操縦で夜を早回しする（バランスと長時間動作の確認用）
-// 使い方: node tools/sim.mjs [夜の数=10] [回数=1]   （CHAR=saki DIFF=1 のように生存者と難しさも選べる）
+// 使い方: node tools/sim.mjs [夜の数=10] [回数=1]   （CHAR=saki DIFF=1 のように生存者と難しさ、WEATHER=storm で天候も選べる）
 // 描画はせず、ゲームの更新だけを 1/60 秒刻みで回す。画面の切り替えはボタンを押して進める。
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -70,6 +70,7 @@ function pageRunNight(limitSteps) {
     downs: w.player.downs,
     weapons: w.weapons.map((x) => `${x.id}${x.level}`).join(' '),
     structs: w.structs.length,
+    weather: w.weather,
     trace,
     fireBy: Object.entries(w.log.fireBy)
       .sort((a, b) => b[1] - a[1])
@@ -104,6 +105,7 @@ function pageAdvance() {
           c.click();
         }
       } else if (m === 'day') {
+        if (window.__simWeather) k.weather(window.__simWeather);
         log.push(...k.botDay());
         g.startNight();
         break;
@@ -133,6 +135,7 @@ async function main() {
       await page.goto(url + '?debug=1', { waitUntil: 'networkidle2', timeout: 60000 });
       await page.waitForFunction(() => !!window.__kgr, { timeout: 30000 });
       await page.evaluate((v) => (window.__simAllStructs = v), !!process.env.ALL_STRUCTS);
+      await page.evaluate((v) => (window.__simWeather = v), process.env.WEATHER ?? '');
       await page.evaluate((startNight, charId, diff) => {
         const k = window.__kgr;
         k.loop.stop();
@@ -155,6 +158,7 @@ async function main() {
             k.botDay();
           }
           w.money = 0;
+          if (window.__simWeather) k.weather(window.__simWeather);
           k.game.startNight();
         }
       }, startNight, process.env.CHAR ?? '', Number(process.env.DIFF ?? 0));
@@ -164,7 +168,7 @@ async function main() {
         const r = await page.evaluate(pageRunNight, 60 * 600);
         reached = r.night;
         console.log(
-          `第${r.night}夜: ${r.mode === 'gameover' || r.mode === 'fall' ? '× 篝火が消えた' : '○ 突破'}  実時間${(r.ms / 1000).toFixed(1)}s / 夜${r.simSec.toFixed(0)}s  最多${r.peak}体  篝火最低${r.minFire}/${r.fireMax}  体力最低${r.minHp}  倒${r.kills} 連${r.combo} 倒れ${r.downs}  所持${r.money}  [${r.weapons}] 施設${r.structs}`,
+          `第${r.night}夜（${r.weather}）: ${r.mode === 'gameover' || r.mode === 'fall' ? '× 篝火が消えた' : '○ 突破'}  実時間${(r.ms / 1000).toFixed(1)}s / 夜${r.simSec.toFixed(0)}s  最多${r.peak}体  篝火最低${r.minFire}/${r.fireMax}  体力最低${r.minHp}  倒${r.kills} 連${r.combo} 倒れ${r.downs}  所持${r.money}  [${r.weapons}] 施設${r.structs}`,
         );
         if (r.fireBy) console.log('   篝火を削ったもの: ' + r.fireBy);
         for (const t of r.trace.slice(0, 16)) console.log('   ' + t);

@@ -4,16 +4,28 @@ import { CX, CY, SPAWN_R_MAX, SPAWN_R_MIN } from './constants';
 import { BOSS_INFO, BOSS_ORDER, ZOMBIES, isBossKind } from './defs';
 import type { World } from './world';
 
-export type Weather = 'clear' | 'fog' | 'rain' | 'fullmoon' | 'quiet' | 'horde' | 'bloodmoon';
+export type Weather = 'clear' | 'fog' | 'rain' | 'fullmoon' | 'quiet' | 'horde' | 'bloodmoon' | 'storm' | 'wind' | 'snow' | 'fireflies';
 
-export const WEATHER_INFO: Record<Weather, { name: string; line: string }> = {
-  clear: { name: '晴れ', line: '' },
-  fog: { name: '霧', line: '霧が出てきた。見えにくいぶん、拾い物は多い。' },
-  rain: { name: '雨', line: '雨。炎の勢いが落ちる。' },
-  fullmoon: { name: '満月', line: '満月。奴らの足が速い。だが実入りもいい。' },
-  quiet: { name: '静かな夜', line: '静かすぎる。おかしなのが混じっている。' },
-  horde: { name: '大群', line: '大群が来る。稼ぎ時でもある。' },
-  bloodmoon: { name: '血の月', line: '月が赤い。山が、静かすぎる。' },
+export interface WeatherInfo {
+  name: string;
+  line: string;
+  /** 予報の札に書く、得なこと・損なこと */
+  good: string[];
+  bad: string[];
+}
+
+export const WEATHER_INFO: Record<Weather, WeatherInfo> = {
+  clear: { name: '晴れ', line: '', good: [], bad: [] },
+  fog: { name: '霧', line: '霧が出てきた。見えにくいぶん、拾い物は多い。', good: ['落とすお金 +30%'], bad: ['見える範囲がせまい'] },
+  rain: { name: '雨', line: '雨。炎の勢いが落ちる。', good: [], bad: ['炎の威力 -25%'] },
+  fullmoon: { name: '満月', line: '満月。奴らの足が速い。だが実入りもいい。', good: ['落とすお金 +25%'], bad: ['奴らの足 +15%'] },
+  quiet: { name: '静かな夜', line: '静かすぎる。おかしなのが混じっている。', good: ['数が少ない'], bad: ['変異体が多い'] },
+  horde: { name: '大群', line: '大群が来る。稼ぎ時でもある。', good: ['落とすお金 +40%'], bad: ['数が倍'] },
+  bloodmoon: { name: '血の月', line: '月が赤い。山が、静かすぎる。', good: [], bad: ['山の主が下りてくる'] },
+  storm: { name: '雷雨', line: '雷雨。光ったら、足元を見ろ。', good: ['雷が群れに落ちる'], bad: ['炎の威力 -25%', '印の上にいると打たれる'] },
+  wind: { name: '強風', line: '', good: ['火が隣へ燃え移る', '燃える痛手 +30%'], bad: ['風上から来る奴は速い'] },
+  snow: { name: '雪', line: '雪が降る。火のそばを離れるな。', good: ['奴らの足 -15%'], bad: ['火から離れると体が冷える'] },
+  fireflies: { name: '蛍', line: '蛍が飛んでいる。金色のが、よく出る夜だ。', good: ['金ピカが三体来る'], bad: [] },
 };
 
 const DIR_NAMES = ['東', '南東', '南', '南西', '西', '北西', '北', '北東'];
@@ -41,6 +53,8 @@ export interface Forecast {
   boss: boolean;
   /** ボスの種類（古いセーブには無い） */
   bossKind?: ZombieKind;
+  /** 強風の夜: 風の吹いていく向き（ラジアン） */
+  wind?: number;
   count: number;
   duration: number;
   lines: string[];
@@ -55,17 +69,32 @@ export function bossKindFor(n: number): ZombieKind {
   return BOSS_ORDER[(Math.max(1, Math.floor(n / 5)) - 1) % BOSS_ORDER.length];
 }
 
-export function makeForecast(w: World): Forecast {
+/** force は確かめ用（天候を決め打ちする） */
+export function makeForecast(w: World, force?: Weather): Forecast {
   const n = w.night;
   const rng = w.rng;
   const boss = isBossNight(n);
   let weather: Weather = 'clear';
   if (boss) weather = 'bloodmoon';
   else if (n >= 3) {
-    weather = rng.weighted<Weather>(['clear', 'fog', 'rain', 'fullmoon', 'quiet', 'horde'], (k) =>
-      k === 'clear' ? 45 : k === 'fog' ? 14 : k === 'rain' ? 14 : k === 'fullmoon' ? 10 : k === 'quiet' ? 8 : n >= 6 ? 9 : 0,
-    );
+    // 同じ天候が続かないように、前の夜の天候は選ばない（晴れは続いてよい）
+    const W: Record<Exclude<Weather, 'bloodmoon'>, number> = {
+      clear: 38,
+      fog: 12,
+      rain: 10,
+      fullmoon: 9,
+      quiet: 7,
+      horde: n >= 6 ? 8 : 0,
+      storm: n >= 7 ? 8 : 0,
+      wind: n >= 4 ? 8 : 0,
+      snow: n >= 8 ? 7 : 0,
+      fireflies: 5,
+    };
+    const keys = Object.keys(W) as Exclude<Weather, 'bloodmoon'>[];
+    weather = rng.weighted(keys, (k) => (k !== 'clear' && k === w.lastWeather ? 0 : W[k]));
   }
+  if (force) weather = force;
+  const wind = weather === 'wind' ? rng.int(0, 7) : -1;
   const nDirs = Math.min(4, 1 + Math.floor((n + 1) / 3));
   const all = [0, 1, 2, 3, 4, 5, 6, 7];
   rng.shuffle(all);
@@ -81,7 +110,9 @@ export function makeForecast(w: World): Forecast {
   const lines: string[] = [];
   const dirText = dirs.map(dirName).join('と');
   lines.push(`${dirText}から来る。`);
-  if (WEATHER_INFO[weather].line) lines.push(WEATHER_INFO[weather].line);
+  // 風は「吹いてくる側」の名前で言う
+  if (wind >= 0) lines.push(`${dirName(wind + 4)}から強い風。火がよく回る。`);
+  else if (WEATHER_INFO[weather].line) lines.push(WEATHER_INFO[weather].line);
   for (const k of newKinds) {
     const l = KIND_LINES[k];
     if (l) lines.push(l);
@@ -90,7 +121,19 @@ export function makeForecast(w: World): Forecast {
     const known = kinds.filter((k) => KIND_LINES[k]);
     if (known.length) lines.push(KIND_LINES[rng.pick(known)] ?? '');
   }
-  return { night: n, weather, dirs, kinds, newKinds, boss, bossKind: boss ? bossKindFor(n) : undefined, count: Math.round(count), duration, lines: lines.filter(Boolean) };
+  return {
+    night: n,
+    weather,
+    dirs,
+    kinds,
+    newKinds,
+    boss,
+    bossKind: boss ? bossKindFor(n) : undefined,
+    wind: wind >= 0 ? dirAngle(wind) : undefined,
+    count: Math.round(count),
+    duration,
+    lines: lines.filter(Boolean),
+  };
 }
 
 interface Wave {
@@ -111,7 +154,8 @@ export class Director {
   bossAt = -1;
   bossSpawned = false;
   bossWait = 0;
-  goldenAt = -1;
+  /** 金ピカの出る時刻（早い順） */
+  goldenAts: number[] = [];
   pauseT = 0;
   seenKinds = new Set<ZombieKind>();
   cap = 220;
@@ -144,7 +188,8 @@ export class Director {
       });
     }
     if (fc.boss) this.bossAt = D * 0.28;
-    if (n >= 3 && w.rng.chance(Math.min(0.85, 0.45 + w.stats.luck * 0.04))) this.goldenAt = D * w.rng.range(0.25, 0.7);
+    if (fc.weather === 'fireflies') this.goldenAts = [0.2, 0.45, 0.7].map((k) => D * (k + w.rng.range(-0.05, 0.05)));
+    else if (n >= 3 && w.rng.chance(Math.min(0.85, 0.45 + w.stats.luck * 0.04))) this.goldenAts = [D * w.rng.range(0.25, 0.7)];
     for (const k of Object.keys(w.run as object)) void k;
   }
 
@@ -259,8 +304,8 @@ export class Director {
     }
 
     // 金ピカ
-    if (this.goldenAt > 0 && this.t >= this.goldenAt) {
-      this.goldenAt = -1;
+    if (this.goldenAts.length && this.t >= this.goldenAts[0]) {
+      this.goldenAts.shift();
       const pt = this.spawnPoint(w.rng.int(0, 7));
       w.spawnZombie('golden', pt.x, pt.y);
       w.emit({ type: 'golden' });
