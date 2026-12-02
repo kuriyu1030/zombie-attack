@@ -56,9 +56,11 @@ export class SurvivorScreen implements Screen {
     this.diffBox = h('div', { class: 'diff-row' });
     this.purse = h('div', { class: 'camp-purse' });
     this.startBtn = btn(h('span', null, '夜へ'), () => this.start(), 'next-btn surv-start');
+    // パッドでは「夜へ」を最初に選んでおく
+    this.startBtn.dataset.padFirst = '';
     const row = h('div', { class: 'surv-row' });
     SURVIVORS.forEach((s, i) => {
-      const el = h('div', { class: 'surv', style: `--i:${i}` });
+      const el = h('div', { class: 'surv', style: `--i:${i}`, attrs: { 'data-pad': '' } });
       el.addEventListener('pointerdown', (e) => e.stopPropagation());
       el.addEventListener('click', () => {
         if (this.idx === i) {

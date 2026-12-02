@@ -114,6 +114,7 @@ class Music {
   private droneBuf: AudioBuffer | null = null;
   private drone: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private loading: Promise<void> | null = null;
+  private prepared: Promise<void> | null = null;
   private timer = 0;
   private nextT = 0;
   private step = 0;
@@ -123,17 +124,10 @@ class Music {
   private smoothInt = 0;
   private bar = 0;
 
-  /** audio.unlock() のあとに呼ぶ */
-  init(): Promise<void> {
-    if (this.loading) return this.loading;
-    this.loading = (async () => {
-      await audio.whenReady();
-      const ctx = audio.ctx;
-      if (!ctx) return;
-      this.ctx = ctx;
-      this.out = ctx.createGain();
-      this.out.gain.value = 1;
-      this.out.connect(audio.musicBus);
+  /** 音の素材を先に作っておく（OfflineAudioContext と AudioBuffer だけなので、ユーザー操作の前でもできる） */
+  prepare(): Promise<void> {
+    if (this.prepared) return this.prepared;
+    this.prepared = (async () => {
       // つま弾き（2オクターブ半）
       for (let deg = -2; deg <= 17; deg++) this.notes.push(pluck(scaleNote(deg), 2.4, deg < 4 ? 0.45 : 0.6));
       const [kick, tom, rim, shaker, bell, drone] = await Promise.all([
@@ -206,6 +200,21 @@ class Music {
       this.shaker = shaker;
       this.bell = bell;
       this.droneBuf = drone;
+    })();
+    return this.prepared;
+  }
+
+  /** audio.unlock() のあとに呼ぶ */
+  init(): Promise<void> {
+    if (this.loading) return this.loading;
+    const ctx = audio.ctx;
+    if (!ctx) return Promise.resolve();
+    this.loading = (async () => {
+      await Promise.all([audio.whenReady(), this.prepare()]);
+      this.ctx = ctx;
+      this.out = ctx.createGain();
+      this.out.gain.value = 1;
+      this.out.connect(audio.musicBus);
       this.nextT = ctx.currentTime + 0.1;
       this.timer = window.setInterval(() => this.schedule(), 25);
     })();
