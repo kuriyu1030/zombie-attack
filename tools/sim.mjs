@@ -1,5 +1,6 @@
 // 自動操縦で夜を早回しする（バランスと長時間動作の確認用）
 // 使い方: node tools/sim.mjs [夜の数=10] [回数=1]   （CHAR=saki DIFF=1 のように生存者と難しさ、WEATHER=storm で天候も選べる）
+//   LEGACY=max で、火種の継承をすべて上げきった状態で始める（きびしい・地獄を開く頃の想定）
 // 描画はせず、ゲームの更新だけを 1/60 秒刻みで回す。画面の切り替えはボタンを押して進める。
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -136,10 +137,12 @@ async function main() {
       await page.waitForFunction(() => !!window.__kgr, { timeout: 30000 });
       await page.evaluate((v) => (window.__simAllStructs = v), !!process.env.ALL_STRUCTS);
       await page.evaluate((v) => (window.__simWeather = v), process.env.WEATHER ?? '');
-      await page.evaluate((startNight, charId, diff) => {
+      await page.evaluate((startNight, charId, diff, legacyMax) => {
         const k = window.__kgr;
         k.loop.stop();
         k.game.bot = true;
+        // 継承の上限（src/game/meta.ts の LEGACY と合わせる）
+        if (legacyMax) Object.assign(k.game.meta.legacy, { funds: 5, wood: 4, scar: 4, dawn: 3, luck: 3, reroll: 1, bp_mine: 1, bp_wire: 1, grenade: 1 });
         k.game.startNewRun(charId || 'haruto', diff);
         if (startNight > 1) {
           const w = k.world();
@@ -161,7 +164,7 @@ async function main() {
           if (window.__simWeather) k.weather(window.__simWeather);
           k.game.startNight();
         }
-      }, startNight, process.env.CHAR ?? '', Number(process.env.DIFF ?? 0));
+      }, startNight, process.env.CHAR ?? '', Number(process.env.DIFF ?? 0), process.env.LEGACY === 'max');
       console.log(`\n=== 試行 ${run + 1} ===`);
       let reached = 1;
       for (let n = startNight; n <= maxNights; n++) {
