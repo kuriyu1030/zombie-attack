@@ -546,7 +546,7 @@ export class World {
         this.juice.shake(1);
         this.juice.flash('#ffffff', 0.5);
         for (let i = 0; i < 4; i++) {
-          setTimeout(() => this.juice.explosion(z.x + fx.range(-40, 40), z.y + fx.range(-40, 40), 90, 1.2), i * 160);
+          this.juice.after(i * 0.16, () => this.juice.explosion(z.x + fx.range(-40, 40), z.y + fx.range(-40, 40), 90, 1.2));
         }
       } else {
         this.juice.stop(0.08);

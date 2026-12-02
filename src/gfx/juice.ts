@@ -58,6 +58,7 @@ export class Juice {
   showNumbers = true;
   /** 画面揺れの倍率（設定） */
   shakeMul = 1;
+  private timers: { t: number; fn: () => void }[] = [];
 
   constructor(
     readonly particles: Particles,
@@ -293,7 +294,20 @@ export class Juice {
     }
   }
 
+  /** ゲームの時間で少しあとに行う（一時停止中は進まない） */
+  after(t: number, fn: () => void): void {
+    this.timers.push({ t, fn });
+  }
+
   update(dt: number): void {
+    for (let i = this.timers.length - 1; i >= 0; i--) {
+      const tm = this.timers[i];
+      tm.t -= dt;
+      if (tm.t <= 0) {
+        this.timers.splice(i, 1);
+        tm.fn();
+      }
+    }
     for (let i = this.lights.length - 1; i >= 0; i--) {
       const l = this.lights[i];
       l.life -= dt;
@@ -316,6 +330,7 @@ export class Juice {
   }
 
   clear(): void {
+    this.timers.length = 0;
     this.lights.length = 0;
     this.floats.length = 0;
     this.rings.length = 0;
