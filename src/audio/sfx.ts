@@ -44,6 +44,24 @@ function noise(ctx: OAC, t0: number, dur: number, kind: 'white' | 'brown' = 'whi
   return s;
 }
 
+/** 長い音のための、くり返しのないノイズ（素材の3秒より長いとき） */
+function longNoise(ctx: OAC, dur: number): AudioBufferSourceNode {
+  const len = Math.ceil(ctx.sampleRate * dur);
+  const b = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = b.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const s = ctx.createBufferSource();
+  s.buffer = b;
+  s.start(0);
+  return s;
+}
+
+function gainNode(ctx: OAC, v: number): GainNode {
+  const g = ctx.createGain();
+  g.gain.value = v;
+  return g;
+}
+
 function osc(ctx: OAC, type: OscillatorType, f0: number, f1: number, t0: number, dur: number): OscillatorNode {
   const o = ctx.createOscillator();
   o.type = type;
@@ -260,6 +278,17 @@ export const RECIPES = {
       const n2 = noise(c, 0, 0.06);
       chain(n2, filt(c, 'highpass', 2000, 0.7), env(c, 0, 0.001, 0.05, 0.6), o);
       for (let i = 0; i < 10; i++) click(c, o, rnd(0.05, 0.5), rnd(800, 3000), rnd(0.05, 0.2), 0.02);
+    },
+  },
+  burst: {
+    dur: 0.4,
+    variants: 3,
+    gain: 0.7,
+    build: (c: OAC, o: AudioNode) => {
+      // 小さく爆ぜる。爆発より短く軽く、低い響きを残さない
+      chain(noise(c, 0, 0.28, 'brown'), filt(c, 'lowpass', 1800, 0.7, 300, 0, 0.22), env(c, 0, 0.002, 0.2, 1.1), drive(c, 1.5), o);
+      chain(osc(c, 'sine', rnd(130, 160), 55, 0, 0.12), env(c, 0, 0.002, 0.12, 0.8), o);
+      chain(noise(c, 0, 0.03), filt(c, 'highpass', 2500, 0.7), env(c, 0, 0.001, 0.025, 0.25), o);
     },
   },
   hit: {
@@ -842,12 +871,25 @@ export const RECIPES = {
     },
   },
   rain: {
-    dur: 3.0,
+    dur: 6.0,
     variants: 1,
-    gain: 0.4,
+    gain: 0.5,
     build: (c: OAC, o: AudioNode) => {
-      chain(noise(c, 0, 3.0), filt(c, 'lowpass', 3500, 0.5), filt(c, 'highpass', 400, 0.5), o);
-      for (let i = 0; i < 60; i++) click(c, o, rnd(0, 2.9), rnd(2000, 6000), rnd(0.05, 0.15), 0.006);
+      // 6秒でひと巡りするゆるい強弱（始まりと終わりが同じ値なので、継ぎ目が出ない）
+      const swell = c.createGain();
+      const curve = new Float32Array(240);
+      for (let i = 0; i < curve.length; i++) {
+        const u = i / (curve.length - 1);
+        curve[i] = 0.82 + 0.12 * Math.sin(u * Math.PI * 2) + 0.06 * Math.sin(u * Math.PI * 6 + 1.3);
+      }
+      swell.gain.setValueCurveAtTime(curve, 0, 6);
+      swell.connect(o);
+      // 遠くで降る「さー」。耳に刺さる高い音は二段で削る
+      chain(longNoise(c, 6), filt(c, 'highpass', 260, 0.6), filt(c, 'lowpass', 1300, 0.6), filt(c, 'lowpass', 2200, 0.5), gainNode(c, 0.6), swell);
+      // 地面に当たる低いざわめき
+      chain(noise(c, 0, 6, 'brown'), filt(c, 'bandpass', 520, 0.7), gainNode(c, 0.35), swell);
+      // まばらな雨粒
+      for (let i = 0; i < 150; i++) click(c, swell, rnd(0.02, 5.94), rnd(700, 2200), rnd(0.01, 0.035), rnd(0.008, 0.018));
     },
   },
   ambDay: {

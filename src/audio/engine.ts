@@ -24,6 +24,7 @@ const RULES: Partial<Record<SoundName, VoiceRule>> = {
   turret: { max: 4, gap: 0.05 },
   pistol: { max: 4, gap: 0.04 },
   explosion: { max: 4, gap: 0.05 },
+  burst: { max: 3, gap: 0.05 },
   zAttack: { max: 3, gap: 0.12 },
   bark: { max: 2, gap: 0.2 },
   spit: { max: 2, gap: 0.1 },
@@ -34,6 +35,9 @@ const RULES: Partial<Record<SoundName, VoiceRule>> = {
   structHit: { max: 3, gap: 0.08 },
   uiMove: { max: 2, gap: 0.03 },
 };
+
+/** 環境音の系統で鳴らすループ（設定の「環境音」で大きさを変えられる） */
+const AMBIENT = new Set<SoundName>(['ambNight', 'ambDay', 'rain', 'wind', 'fireLoop']);
 
 export class AudioEngine {
   ctx: AudioContext | null = null;
@@ -51,6 +55,7 @@ export class AudioEngine {
   volMaster = 0.8;
   volSfx = 0.9;
   volMusic = 0.6;
+  volAmb = 0.8;
 
   /** ユーザー操作のあとに呼ぶ（ブラウザの自動再生制限のため） */
   unlock(): void {
@@ -85,7 +90,7 @@ export class AudioEngine {
     this.master.gain.setTargetAtTime(this.volMaster, t, 0.02);
     this.sfxBus.gain.setTargetAtTime(this.volSfx, t, 0.02);
     this.musicBus.gain.setTargetAtTime(this.volMusic * 0.8, t, 0.02);
-    this.ambBus.gain.setTargetAtTime(this.volSfx * 0.7, t, 0.02);
+    this.ambBus.gain.setTargetAtTime(this.volAmb * 0.7, t, 0.02);
   }
 
   private async renderAll(): Promise<void> {
@@ -176,7 +181,7 @@ export class AudioEngine {
       g.gain.value = 0;
       g.gain.setTargetAtTime(vol, ctx.currentTime, 0.03);
       src.connect(g);
-      g.connect(name === 'ambNight' || name === 'ambDay' || name === 'rain' || name === 'fireLoop' ? this.ambBus : this.sfxBus);
+      g.connect(AMBIENT.has(name) ? this.ambBus : this.sfxBus);
       src.start();
       this.loops.set(key, { src, gain: g });
     } else if (cur) {

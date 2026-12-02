@@ -251,6 +251,30 @@ export class Juice {
     this.sound('explosion', x, y, 0.9 * Math.min(1.4, power));
   }
 
+  /** 小さく爆ぜる（炸裂弾）。連射で何度も起きるので、揺れも光もひかえめにする */
+  burst(x: number, y: number, r: number): void {
+    const p = this.particles;
+    this.light(x, y, r * 2, '#ffb35a', 0.9, 0.16);
+    this.ring(x, y, r * 0.2, r * 1.05, 0.18, '#ffd9a0', 3);
+    for (let i = 0; i < 6; i++) {
+      const a = fx.range(0, Math.PI * 2);
+      const s = fx.range(60, 200) * (r / 100);
+      p.spawn(PT.FIRE, x + Math.cos(a) * 6, y + Math.sin(a) * 6, Math.cos(a) * s, Math.sin(a) * s, fx.range(0.18, 0.35), fx.range(10, 16) * (r / 100), { drag: 4 });
+    }
+    for (let i = 0; i < 5; i++) {
+      const a = fx.range(0, Math.PI * 2);
+      const s = fx.range(250, 600);
+      p.spawn(PT.SPARK, x, y, Math.cos(a) * s, Math.sin(a) * s, fx.range(0.1, 0.25), 2, { drag: 4 });
+    }
+    for (let i = 0; i < 2; i++) {
+      const a = fx.range(0, Math.PI * 2);
+      p.spawn(PT.SMOKE, x, y, Math.cos(a) * 40, Math.sin(a) * 40, fx.range(0.6, 1.0), fx.range(14, 20) * (r / 100), { drag: 2 });
+    }
+    if (fx.chance(0.3)) this.decals.stamp('scorch', x, y, (r / 60) * 0.7, fx.range(0, 6), 0.5);
+    this.shake(0.04);
+    this.sound('burst', x, y, 0.45, fx.range(0.9, 1.15));
+  }
+
   dust(x: number, y: number, n: number, speed = 80): void {
     for (let i = 0; i < n; i++) {
       const a = fx.range(0, Math.PI * 2);
