@@ -1,4 +1,5 @@
 import { CX, CY } from '../game/constants';
+import { BOSS_INFO, isBossKind } from '../game/defs';
 import { WEAPONS, weaponParams } from '../game/weapons';
 import type { World } from '../game/world';
 import type { Camera } from './camera';
@@ -57,10 +58,11 @@ export class Overlay {
       }
       for (const z of w.zombies) {
         if (z.dead) continue;
-        if (z.kind === 'golden' || z.kind === 'nushi') {
+        const boss = isBossKind(z.kind);
+        if (z.kind === 'golden' || boss) {
           const s = cam.worldToScreen(z.x, z.y);
           if (s.x < 0 || s.y < 0 || s.x > cam.cssW || s.y > cam.cssH) {
-            this.edgeArrow(ctx, cam, devW, devH, z.x, z.y, z.kind === 'golden' ? '#ffd56a' : '#ff2a1a', z.kind === 'golden' ? '金ピカ' : 'ヌシ', 0.9, false);
+            this.edgeArrow(ctx, cam, devW, devH, z.x, z.y, z.kind === 'golden' ? '#ffd56a' : '#ff2a1a', z.kind === 'golden' ? '金ピカ' : (BOSS_INFO[z.kind]?.name ?? ''), 0.9, false);
           }
         }
       }

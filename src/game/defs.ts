@@ -26,7 +26,29 @@ export const ZOMBIES: Record<ZombieKind, ZombieDef> = {
   brute: { kind: 'brute', name: '巨漢', hp: 300, speed: 38, r: 22, dmg: 24, atkRate: 0.6, coin: 14, mass: 4.5, aggro: 200, structMul: 3, firstNight: 6, eye: '#ff3322' },
   dog: { kind: 'dog', name: '犬', hp: 20, speed: 215, r: 12, dmg: 6, atkRate: 1.6, coin: 2, mass: 0.6, aggro: 800, structMul: 0.6, firstNight: 7, eye: '#ff5533' },
   golden: { kind: 'golden', name: '金ピカ', hp: 160, speed: 122, r: 14, dmg: 0, atkRate: 0, coin: 0, mass: 1.2, aggro: 380, structMul: 0, firstNight: 3, eye: '#ffd56a' },
+  screamer: { kind: 'screamer', name: '叫ぶ者', hp: 55, speed: 66, r: 13, dmg: 6, atkRate: 1, coin: 10, mass: 0.9, aggro: 200, structMul: 0.6, firstNight: 8, eye: '#e9a6ff' },
+  shield: { kind: 'shield', name: '盾持ち', hp: 80, speed: 44, r: 15, dmg: 11, atkRate: 0.8, coin: 9, mass: 2.4, aggro: 300, structMul: 1.4, firstNight: 9, eye: '#ff6a3a' },
+  crawler: { kind: 'crawler', name: '這う者', hp: 22, speed: 84, r: 11, dmg: 7, atkRate: 1.2, coin: 3, mass: 0.7, aggro: 240, structMul: 0.4, firstNight: 11, eye: '#ffb04a' },
   nushi: { kind: 'nushi', name: 'ヌシ', hp: 2400, speed: 68, r: 46, dmg: 30, atkRate: 0.7, coin: 0, mass: 40, aggro: 2400, structMul: 4, firstNight: 5, eye: '#ff2a1a' },
+  ooguchi: { kind: 'ooguchi', name: '大口', hp: 2600, speed: 52, r: 46, dmg: 26, atkRate: 0.7, coin: 0, mass: 40, aggro: 2400, structMul: 4, firstNight: 10, eye: '#ffe14a' },
+  guntai: { kind: 'guntai', name: '群体', hp: 2300, speed: 58, r: 44, dmg: 24, atkRate: 0.8, coin: 0, mass: 40, aggro: 2400, structMul: 4, firstNight: 15, eye: '#ff6ad8' },
+  // 群体が分かれた体（体力は分かれるときに決める）
+  bunshin: { kind: 'bunshin', name: '群体', hp: 300, speed: 96, r: 27, dmg: 16, atkRate: 1, coin: 0, mass: 12, aggro: 2400, structMul: 2.5, firstNight: 99, eye: '#ff6ad8' },
+};
+
+/** ボス（とその一部）か */
+export function isBossKind(k: ZombieKind): boolean {
+  return k === 'nushi' || k === 'ooguchi' || k === 'guntai' || k === 'bunshin';
+}
+
+/** 夜ごとに出てくるボスの順番 */
+export const BOSS_ORDER: ZombieKind[] = ['nushi', 'ooguchi', 'guntai'];
+
+export const BOSS_INFO: Partial<Record<ZombieKind, { name: string; title: string; hint: string }>> = {
+  nushi: { name: 'ヌシ', title: '山の主だったもの', hint: 'ヌシは撃ってきた相手を追う。火から引き離して戦え。赤い矢印が出たら横へ。' },
+  ooguchi: { name: '大口', title: '谷を呑んだもの', hint: '大口は息を吸って引き寄せる。口が開いているあいだは、口の中が弱い。' },
+  guntai: { name: '群体', title: '寄り集まったもの', hint: '群体は赤い筋の上を叩く。筋の外へ出ろ。削ると、分かれる。' },
+  bunshin: { name: '群体', title: '', hint: '' },
 };
 
 export type StructId = 'barricade' | 'turret' | 'mine' | 'wire' | 'flood' | 'lantern';

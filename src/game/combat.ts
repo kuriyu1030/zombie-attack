@@ -187,7 +187,7 @@ export function updateBullets(w: World, dt: number): void {
         const ang = Math.atan2(b.vy, b.vx);
         b.hits.push(z.id);
         if (b.kind === 1) {
-          w.damageZombie(z, b.dmg, { crit: b.crit, angle: ang, knock: b.knock, burn: b.burn, silent: !b.crit, source: 'player' });
+          w.damageZombie(z, b.dmg, { crit: b.crit, angle: ang, knock: b.knock, burn: b.burn, flame: true, silent: !b.crit, source: 'player' });
         } else {
           w.damageZombie(z, b.dmg, { crit: b.crit, angle: ang, knock: b.knock, burn: b.burn, source: b.kind === 2 ? 'turret' : 'player' });
         }
@@ -282,6 +282,19 @@ export function spitAcid(w: World, z: Zombie, tx: number, ty: number): void {
   w.juice.sound('spit', z.x, z.y, 0.8);
 }
 
+/** 放物線で酸の塊を投げる（ボス用。落ちる所に印が出る） */
+export function lobAcid(w: World, sx: number, sy: number, tx: number, ty: number, dmg: number): void {
+  const a = new Acid();
+  a.x = a.px = a.sx = sx;
+  a.y = a.py = a.sy = sy;
+  a.tx = tx;
+  a.ty = ty;
+  a.dur = clamp(Math.hypot(tx - sx, ty - sy) / 420, 0.55, 1.15);
+  a.dmg = dmg;
+  a.big = true;
+  w.acids.push(a);
+}
+
 export function updateAcids(w: World, dt: number): void {
   const p = w.player;
   for (let i = w.acids.length - 1; i >= 0; i--) {
@@ -295,7 +308,7 @@ export function updateAcids(w: World, dt: number): void {
     if (fx.chance(0.7)) w.juice.particles.spawn(PT.ACID, a.x, a.y - Math.sin(k * Math.PI) * 50, 0, 0, 0.25, 3);
     if (k >= 1) {
       a.dead = true;
-      const r = a.rock ? 60 : 46;
+      const r = a.rock ? 60 : a.big ? 56 : 46;
       if (Math.hypot(p.x - a.x, p.y - a.y) < r + p.r) w.hurtPlayer(a.dmg, Math.atan2(p.y - a.y, p.x - a.x));
       if (Math.hypot(CX - a.x, CY - a.y) < r + FIRE_RADIUS) w.hurtFire(a.dmg * 0.6, 'acid');
       for (const s of w.structs) if (!s.dead && Math.hypot(s.x - a.x, s.y - a.y) < r + 16) w.hurtStruct(s, a.dmg * 2.5);
@@ -303,7 +316,7 @@ export function updateAcids(w: World, dt: number): void {
         const pd = new Puddle();
         pd.x = a.x;
         pd.y = a.y;
-        pd.r = 44;
+        pd.r = a.big ? 54 : 44;
         pd.life = 3.5;
         pd.dps = 7 + w.night * 0.4;
         w.puddles.push(pd);

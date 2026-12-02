@@ -30,7 +30,7 @@ import { updateZombies } from './ai';
 import { applyCard, drawCards, skipReward } from './cards';
 import { updateAcids, updateBullets, updateGrenades } from './combat';
 import { CX, CY, toCell } from './constants';
-import { STRUCTS, STRUCT_ORDER, ZOMBIES } from './defs';
+import { BOSS_INFO, BOSS_ORDER, STRUCTS, STRUCT_ORDER } from './defs';
 import { Director, WEATHER_INFO, isBossNight, makeForecast, type Forecast } from './director';
 import { burnAway, updateBurning, updatePickups } from './pickups';
 import { updatePlayer, type Controls } from './player';
@@ -57,7 +57,10 @@ const HINTS: Record<string, string> = {
   'new:spitter': '吐く者。喉が光ったら、横へ動け。',
   'new:brute': '巨漢。柵を壊しにくる。',
   'new:dog': '犬。群れで来る。足が速い。',
-  boss: 'ヌシは撃ってきた相手を追う。火から引き離して戦え。赤い矢印が出たら横へ。',
+  'new:screamer': '叫ぶ者。叫ばれた群れは足が速くなる。先に黙らせろ。',
+  'new:shield': '盾持ち。正面からの弾は盾が受ける。横から撃つか、火と爆発で。',
+  'new:crawler': '這う者。柵の下をくぐってくる。',
+  ...Object.fromEntries(BOSS_ORDER.map((k) => ['boss:' + k, BOSS_INFO[k]?.hint ?? ''])),
 };
 
 export class Game {
@@ -566,14 +569,14 @@ export class Game {
           break;
         case 'bossIntro':
           this.hud.bossIntro(e.name, e.title);
-          this.queueHint('boss', this.modeT + 4.2);
+          this.queueHint('boss:' + e.kind, this.modeT + 4.2);
           this.juice.sound('bossRoar', undefined, undefined, 1);
           this.juice.shake(0.6);
           this.bossMusic = true;
           music.setMode('boss');
           break;
         case 'bossDown':
-          this.hud.banner(`${ZOMBIES.nushi.name}を倒した。`, '', 'boss', 3);
+          this.hud.banner(`${e.name}を倒した。`, '', 'boss', 3);
           this.bossMusic = false;
           music.setMode('night');
           break;

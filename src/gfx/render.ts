@@ -1,7 +1,9 @@
 import { clamp, damp, lerp, noise1 } from '../core/math';
 import { fx } from '../core/rng';
 import { CELL, CX, CY, FIRE_RADIUS } from '../game/constants';
-import { STRUCTS, type StructId } from '../game/defs';
+import { STRUCTS, isBossKind, type StructId } from '../game/defs';
+import { TENDRIL_W, tendrilLen } from '../game/bosses';
+import type { Zombie } from '../game/entities';
 import type { World } from '../game/world';
 import { WEAPONS } from '../game/weapons';
 import type { Camera } from './camera';
@@ -14,7 +16,7 @@ import type { Particles } from './particles';
 import { envBaseSize, envSprite } from './sprites/env';
 import { LOOKS, drawPlayerBody } from './sprites/player';
 import { bonfireBase, coinSprite, drawFloodHead, drawLantern, drawTurretHead, healSprite, structSprite } from './sprites/props';
-import { zombieSprite } from './sprites/zombies';
+import { shieldSprite, zombieSprite } from './sprites/zombies';
 
 export interface BuildGhost {
   type: StructId;
@@ -275,13 +277,35 @@ export class Renderer {
       let size = spr.size * (z.elite === 2 ? 1.12 : 1);
       if (z.kind === 'bloater' && z.windup > 0) size *= 1 + z.windup * 0.5 + Math.sin(z.windup * 40) * 0.04;
       if (z.kind === 'nushi' && z.state === 3) size *= 1 + Math.min(1, z.stateT / 0.8) * 0.12;
+      if (z.kind === 'ooguchi' && z.state === 3) size *= 1 + Math.min(1, z.stateT / 0.7) * 0.08;
+      if (z.kind === 'screamer' && z.windup > 0) size *= 1 + Math.sin(z.windup * 50) * 0.03;
       const lunge = z.lunge * 6;
+      let jx = 0;
+      let jy = 0;
+      // 群体の溜め: 震える
+      if ((z.kind === 'guntai' || z.kind === 'bunshin') && z.state === 1) {
+        jx = fx.range(-2, 2);
+        jy = fx.range(-2, 2);
+      }
       ctx.save();
-      ctx.translate(x + Math.cos(z.angle) * lunge, y + Math.sin(z.angle) * lunge);
+      ctx.translate(x + Math.cos(z.angle) * lunge + jx, y + Math.sin(z.angle) * lunge + jy);
       ctx.rotate(z.angle);
       ctx.globalAlpha = Math.min(1, z.spawnT * 1.5);
       const img = z.flash > 0 ? spr.flash : spr.c;
       ctx.drawImage(img, -size / 2, -size / 2, size, size);
+      if (z.kind === 'ooguchi') this.drawMouth(ctx, z, size / spr.size);
+      if (z.kind === 'shield' && z.shieldHp > 0) {
+        const sc = size / spr.size;
+        const sh = shieldSprite(z.shieldHp < z.shieldMax * 0.5 ? 1 : 0);
+        const px = (z.r / sc + 2) * sc;
+        ctx.drawImage(sh, px - 8 * sc, -23 * sc, 16 * sc, 46 * sc);
+        if (z.shieldFlash > 0) {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.5;
+          ctx.drawImage(sh, px - 8 * sc, -23 * sc, 16 * sc, 46 * sc);
+          ctx.globalCompositeOperation = 'source-over';
+        }
+      }
       ctx.restore();
     }
     ctx.globalAlpha = 1;
@@ -303,13 +327,22 @@ export class Renderer {
     }
     for (const a of w.acids) {
       const k = Math.min(1, a.t / a.dur);
-      const h = Math.sin(k * Math.PI) * 50;
+      const h = Math.sin(k * Math.PI) * (a.big ? 90 : 50);
+      if (a.big) {
+        // 落ちる所の印
+        ctx.globalAlpha = 0.25 + k * 0.45;
+        ctx.strokeStyle = '#b8ff4a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(a.tx, a.ty, 56 * (0.55 + k * 0.45), 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.globalAlpha = 0.5;
       ctx.drawImage(this.shadow, a.x - 7, a.y - 5, 14, 10);
       ctx.globalAlpha = 1;
       ctx.fillStyle = a.rock ? '#6a645c' : '#8fd12e';
       ctx.beginPath();
-      ctx.arc(a.x, a.y - h, a.rock ? 9 : 5, 0, Math.PI * 2);
+      ctx.arc(a.x, a.y - h, a.rock ? 9 : a.big ? 8 : 5, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -532,11 +565,13 @@ export class Renderer {
         for (const e of spr.eyes) {
           const ex = x + (e.x * c - e.y * s) * sc + Math.cos(z.angle) * z.lunge * 6;
           const ey = y + (e.x * s + e.y * c) * sc + Math.sin(z.angle) * z.lunge * 6;
-          const er = z.kind === 'nushi' ? 3.2 : 1.6;
+          // 群体は目が多いので、一つずつは小さく
+          const many = z.kind === 'guntai' || z.kind === 'bunshin';
+          const er = many ? 1.4 : isBossKind(z.kind) ? 3.2 : 1.6;
           ctx.globalAlpha = glowA;
           ctx.fillStyle = eyeCol;
           ctx.fillRect(ex - er * 0.6, ey - er * 0.6, er * 1.2, er * 1.2);
-          L.glow(ctx, ex, ey, er * 5, eyeCol, glowA * 0.7);
+          L.glow(ctx, ex, ey, er * (many ? 3.2 : 5), eyeCol, glowA * (many ? 0.45 : 0.7));
         }
       }
       // 吐く者の溜め
@@ -548,10 +583,18 @@ export class Renderer {
       if (z.kind === 'bloater' && z.windup > 0) {
         L.glow(ctx, x, y, 40 + z.windup * 80, '#c8ff6a', 0.6);
       }
+      // 叫ぶ者の溜め・叫ばれて速くなった者
+      if (z.kind === 'screamer' && z.windup > 0) {
+        const k = Math.min(1, z.windup / 0.85);
+        L.glow(ctx, x + Math.cos(z.angle) * 9, y + Math.sin(z.angle) * 9, 8 + k * 34, '#e3b8ff', 0.35 + k * 0.6);
+      }
+      if (z.buffT > 0) L.glow(ctx, x, y, z.r * 2.4, '#c58aff', 0.16 + Math.min(1, z.buffT) * 0.1);
       // ボスの予兆
       if (z.kind === 'nushi') this.drawBossTells(ctx, z, x, y);
+      else if (z.kind === 'ooguchi') this.drawMawTells(ctx, z, x, y);
+      else if (z.kind === 'guntai' || z.kind === 'bunshin') this.drawTendrilTells(ctx, z, x, y);
       // 体力バー
-      if ((z.hurtT < 2 && z.hp < z.maxHp && z.kind !== 'nushi') || (z.elite && z.hp < z.maxHp)) {
+      if ((z.hurtT < 2 && z.hp < z.maxHp && (!isBossKind(z.kind) || z.kind === 'bunshin')) || (z.elite && z.hp < z.maxHp)) {
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = Math.min(1, 2 - z.hurtT) * 0.9;
         const wbar = Math.max(18, z.r * 1.8);
@@ -648,7 +691,98 @@ export class Renderer {
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  private drawBossTells(ctx: Ctx, z: import('../game/entities').Zombie, x: number, y: number): void {
+  /** 大口の開いた口（ゾンビの向きに回した座標で描く） */
+  private drawMouth(ctx: Ctx, z: Zombie, sc: number): void {
+    const m =
+      z.state === 1 ? Math.min(1, z.stateT / 0.8) : z.state === 2 ? 1 : z.state === 3 ? Math.min(1, z.stateT / 0.7) * 0.55 : z.state === 4 ? 0.75 : 0;
+    if (m < 0.03) return;
+    const cx = 34 * sc;
+    const rx = (6 + 9 * m) * sc;
+    const ry = (12 + 15 * m) * sc;
+    const pulse = z.state === 2 ? Math.sin(this.time * 30) * 0.6 : 0;
+    ctx.fillStyle = '#160304';
+    ctx.beginPath();
+    ctx.ellipse(cx, 0, rx + pulse, ry + pulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4a0c14';
+    ctx.beginPath();
+    ctx.ellipse(cx - rx * 0.25, 0, rx * 0.45, ry * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 歯（内向き）
+    ctx.fillStyle = '#e6dcc4';
+    const n = 14;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const ex = cx + Math.cos(a) * rx;
+      const ey = Math.sin(a) * ry;
+      const ix = cx + Math.cos(a) * rx * 0.72;
+      const iy = Math.sin(a) * ry * 0.72;
+      const tx = -Math.sin(a) * 2.2 * sc;
+      const ty = Math.cos(a) * 2.2 * sc;
+      ctx.beginPath();
+      ctx.moveTo(ex + tx, ey + ty);
+      ctx.lineTo(ix, iy);
+      ctx.lineTo(ex - tx, ey - ty);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  /** 大口: 吸い込みの予兆と風 */
+  private drawMawTells(ctx: Ctx, z: Zombie, x: number, y: number): void {
+    if (z.state !== 1 && z.state !== 2) return;
+    const t = this.time;
+    const k = z.state === 1 ? Math.min(1, z.stateT / 0.8) : 1;
+    const c = Math.cos(z.angle);
+    const s = Math.sin(z.angle);
+    const mx = x + c * z.r * 0.8;
+    const my = y + s * z.r * 0.8;
+    ctx.strokeStyle = '#dfe8f0';
+    ctx.lineWidth = 3;
+    // 口へ向かって縮んでいく弧
+    for (let i = 0; i < 6; i++) {
+      const ph = (i / 6 + t * (z.state === 2 ? 1.4 : 0.5)) % 1;
+      const r = 560 * (1 - ph);
+      if (r < 30) continue;
+      ctx.globalAlpha = k * (z.state === 2 ? 0.32 : 0.18) * Math.min(1, ph * 3) * (1 - ph * 0.4);
+      ctx.beginPath();
+      ctx.arc(mx, my, r, z.angle - 0.75, z.angle + 0.75);
+      ctx.stroke();
+    }
+    if (z.state === 2) this.lighting.glow(ctx, mx, my, 60, '#ff6a4a', 0.35 + Math.sin(t * 20) * 0.1);
+    void s;
+  }
+
+  /** 群体: 触手の筋（溜め＝赤い帯、叩きつけ＝光る帯） */
+  private drawTendrilTells(ctx: Ctx, z: Zombie, x: number, y: number): void {
+    if (z.state !== 1 && !(z.state === 2 && z.stateT < 0.3)) return;
+    const L = tendrilLen(z);
+    const dur = z.kind === 'guntai' ? 1.0 : 0.8;
+    const k = z.state === 1 ? Math.min(1, z.stateT / dur) : 1 - z.stateT / 0.3;
+    for (const a of z.aims) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(a);
+      const x0 = z.r * 0.4;
+      if (z.state === 1) {
+        ctx.globalAlpha = 0.1 + k * 0.22 + Math.sin(this.time * 24) * 0.05 * k;
+        ctx.fillStyle = '#ff2a1a';
+        ctx.fillRect(x0, -TENDRIL_W, (L - x0) * (0.35 + 0.65 * Math.min(1, k * 1.6)), TENDRIL_W * 2);
+        ctx.globalAlpha = 0.35 + k * 0.4;
+        ctx.fillStyle = '#ff6a4a';
+        ctx.fillRect(x0, -TENDRIL_W, L - x0, 2);
+        ctx.fillRect(x0, TENDRIL_W - 2, L - x0, 2);
+      } else {
+        ctx.globalAlpha = k * 0.9;
+        ctx.fillStyle = '#ffd0e8';
+        ctx.fillRect(x0, -TENDRIL_W * 0.7, L - x0, TENDRIL_W * 1.4);
+      }
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawBossTells(ctx: Ctx, z: Zombie, x: number, y: number): void {
     const t = this.time;
     if (z.state === 1) {
       // 突進の予告: 赤い矢印

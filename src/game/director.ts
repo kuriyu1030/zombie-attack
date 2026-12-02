@@ -1,7 +1,7 @@
 import { fx } from '../core/rng';
 import type { ZombieKind } from '../gfx/sprites/zombies';
 import { CX, CY, SPAWN_R_MAX, SPAWN_R_MIN } from './constants';
-import { ZOMBIES } from './defs';
+import { BOSS_INFO, BOSS_ORDER, ZOMBIES, isBossKind } from './defs';
 import type { World } from './world';
 
 export type Weather = 'clear' | 'fog' | 'rain' | 'fullmoon' | 'quiet' | 'horde' | 'bloodmoon';
@@ -27,6 +27,9 @@ const KIND_LINES: Partial<Record<ZombieKind, string>> = {
   spitter: '酸の臭いがする。',
   brute: '地面が揺れるほどの足音がする。',
   dog: '遠吠えが聞こえる。',
+  screamer: '甲高い声が、ときどき聞こえる。',
+  shield: '板を引きずる音がする。',
+  crawler: '地面を、何かが這っている。',
 };
 
 export interface Forecast {
@@ -36,6 +39,8 @@ export interface Forecast {
   kinds: ZombieKind[];
   newKinds: ZombieKind[];
   boss: boolean;
+  /** ボスの種類（古いセーブには無い） */
+  bossKind?: ZombieKind;
   count: number;
   duration: number;
   lines: string[];
@@ -43,6 +48,11 @@ export interface Forecast {
 
 export function isBossNight(n: number): boolean {
   return n % 5 === 0;
+}
+
+/** その夜に出るボス（ヌシ → 大口 → 群体 の順にめぐる） */
+export function bossKindFor(n: number): ZombieKind {
+  return BOSS_ORDER[(Math.max(1, Math.floor(n / 5)) - 1) % BOSS_ORDER.length];
 }
 
 export function makeForecast(w: World): Forecast {
@@ -60,7 +70,7 @@ export function makeForecast(w: World): Forecast {
   const all = [0, 1, 2, 3, 4, 5, 6, 7];
   rng.shuffle(all);
   const dirs = all.slice(0, nDirs).sort((a, b) => a - b);
-  const kinds = (Object.keys(ZOMBIES) as ZombieKind[]).filter((k) => k !== 'golden' && k !== 'nushi' && ZOMBIES[k].firstNight <= n);
+  const kinds = (Object.keys(ZOMBIES) as ZombieKind[]).filter((k) => k !== 'golden' && !isBossKind(k) && ZOMBIES[k].firstNight <= n);
   const newKinds = kinds.filter((k) => ZOMBIES[k].firstNight === n);
   let count = (20 + 6.5 * n + 0.4 * n * n) * w.stats.enemyCount * (1 + w.difficulty * 0.3);
   if (weather === 'horde') count *= 2;
@@ -80,7 +90,7 @@ export function makeForecast(w: World): Forecast {
     const known = kinds.filter((k) => KIND_LINES[k]);
     if (known.length) lines.push(KIND_LINES[rng.pick(known)] ?? '');
   }
-  return { night: n, weather, dirs, kinds, newKinds, boss, count: Math.round(count), duration, lines: lines.filter(Boolean) };
+  return { night: n, weather, dirs, kinds, newKinds, boss, bossKind: boss ? bossKindFor(n) : undefined, count: Math.round(count), duration, lines: lines.filter(Boolean) };
 }
 
 interface Wave {
@@ -164,6 +174,12 @@ export class Director {
           return 0.05 + 0.004 * n;
         case 'dog':
           return 0.05;
+        case 'screamer':
+          return 0.03 + 0.002 * n;
+        case 'shield':
+          return 0.06 + 0.003 * n;
+        case 'crawler':
+          return 0.06 + 0.003 * n;
         default:
           return 0;
       }
@@ -228,10 +244,10 @@ export class Director {
         const want = Math.min(wave.size, Math.ceil(((this.t - wave.at) / wave.spread) * wave.size));
         while (wave.spawned < want) {
           const kind = this.pickKind();
-          if (kind === 'dog') {
+          if (kind === 'dog' || kind === 'crawler') {
             const pack = w.rng.int(3, 5);
             const pt = this.spawnPoint(wave.dir);
-            for (let i = 0; i < pack; i++) this.queue.push({ kind: 'dog', x: pt.x + fx.range(-30, 30), y: pt.y + fx.range(-30, 30), elite: 0 });
+            for (let i = 0; i < pack; i++) this.queue.push({ kind, x: pt.x + fx.range(-30, 30), y: pt.y + fx.range(-30, 30), elite: 0 });
             wave.spawned += pack;
           } else {
             const pt = this.spawnPoint(wave.dir);
@@ -255,10 +271,12 @@ export class Director {
     if (bossPending && (alive <= 3 || this.bossWait > 20)) {
       this.bossSpawned = true;
       const pt = this.spawnPoint(this.fc.dirs[0]);
-      const z = w.spawnZombie('nushi', pt.x, pt.y);
+      const kind = this.fc.bossKind ?? bossKindFor(this.fc.night);
+      const z = w.spawnZombie(kind, pt.x, pt.y);
       z.spawnT = 0;
       this.pauseT = 9;
-      w.emit({ type: 'bossIntro', kind: 'nushi', name: 'ヌシ', title: '山の主だったもの' });
+      const info = BOSS_INFO[kind];
+      w.emit({ type: 'bossIntro', kind, name: info?.name ?? ZOMBIES[kind].name, title: info?.title ?? '' });
     }
 
     // 同時出現の上限

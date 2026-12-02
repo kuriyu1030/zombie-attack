@@ -45,10 +45,13 @@ function pageRunNight(limitSteps) {
       minHp = Math.min(minHp, w.player.hp);
     }
     if (g.mode !== 'night' && g.mode !== 'dawn' && g.mode !== 'fall') break;
-    // 長引いたらヌシの様子を記録する
-    if (steps > 60 * 240 && steps % 600 === 0) {
-      const b = w.zombies.find((z) => z.kind === 'nushi' && !z.dead);
-      if (b) trace.push(`t${Math.round(steps / 60)} 位置(${Math.round(b.x)},${Math.round(b.y)}) 状態${b.state} HP${Math.round(b.hp)}/${Math.round(b.maxHp)} 自分(${Math.round(w.player.x)},${Math.round(w.player.y)}) 武器${w.weapon.id} 弾${w.weapon.ammo}`);
+    // 長引いたらボスの様子を記録する
+    if (steps > 60 * 120 && steps % 600 === 0) {
+      const bosses = w.zombies.filter((z) => ['nushi', 'ooguchi', 'guntai', 'bunshin'].includes(z.kind) && !z.dead);
+      for (const b of bosses.slice(0, 3)) {
+        const dP = Math.hypot(b.x - w.player.x, b.y - w.player.y);
+        trace.push(`t${Math.round(steps / 60)} ${b.kind} 位置(${Math.round(b.x)},${Math.round(b.y)}) 状態${b.state} HP${Math.round(b.hp)}/${Math.round(b.maxHp)} 年${Math.round(b.age)} 追${b.aggroT.toFixed(1)} 距離${Math.round(dP)} 自分(${Math.round(w.player.x)},${Math.round(w.player.y)}) 武器${w.weapon.id}`);
+      }
     }
   }
   const w = k.world();
@@ -157,7 +160,7 @@ async function main() {
           `第${r.night}夜: ${r.mode === 'gameover' || r.mode === 'fall' ? '× 篝火が消えた' : '○ 突破'}  実時間${(r.ms / 1000).toFixed(1)}s / 夜${r.simSec.toFixed(0)}s  最多${r.peak}体  篝火最低${r.minFire}/${r.fireMax}  体力最低${r.minHp}  倒${r.kills} 連${r.combo} 倒れ${r.downs}  所持${r.money}  [${r.weapons}] 施設${r.structs}`,
         );
         if (r.fireBy) console.log('   篝火を削ったもの: ' + r.fireBy);
-        for (const t of r.trace.slice(0, 12)) console.log('   ' + t);
+        for (const t of r.trace.slice(0, 16)) console.log('   ' + t);
         if (r.mode !== 'results') break;
         const a = await page.evaluate(pageAdvance);
         if (a.log.length) console.log('   昼: ' + a.log.join(' / '));

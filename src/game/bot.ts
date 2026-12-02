@@ -1,6 +1,8 @@
 // 自動操縦（?debug=1 のときだけ使う。バランス確認と長時間の動作確認のため）
 // 人よりは下手だが、夜を最後まで回せる程度には動く。
 import { CELL, CX, CY } from './constants';
+import { isBossKind } from './defs';
+import { tendrilLen } from './bosses';
 import type { Zombie } from './entities';
 import type { Controls } from './player';
 import { baseItems, buyBaseItem, buyBlueprint, buyOrUpgradeWeapon, hasBlueprint, weaponOffer } from './shop';
@@ -23,7 +25,7 @@ export function botControls(w: World): Controls {
     }
     if (dp > 640) continue;
     const df = Math.hypot(z.x - CX, z.y - CY);
-    const score = Math.min(df * 0.9, dp) - (z.kind === 'nushi' ? 160 : 0) - (z.kind === 'golden' ? 120 : 0);
+    const score = Math.min(df * 0.9, dp) - (isBossKind(z.kind) ? 160 : 0) - (z.kind === 'golden' ? 120 : 0) - (z.kind === 'screamer' ? 90 : 0);
     if (score < best) {
       best = score;
       target = z;
@@ -53,8 +55,12 @@ export function botControls(w: World): Controls {
     my /= ml;
   }
   let dash = false;
-  // ヌシがいれば、火から離れた所で間合いを取って撃つ
-  const boss = w.zombies.find((z) => z.kind === 'nushi' && !z.dead);
+  // ボスがいれば、火から離れた所で間合いを取って撃つ
+  let boss: Zombie | null = null;
+  for (const z of w.zombies) {
+    if (z.dead || !isBossKind(z.kind)) continue;
+    if (!boss || Math.hypot(z.x - p.x, z.y - p.y) < Math.hypot(boss.x - p.x, boss.y - p.y)) boss = z;
+  }
   if (boss) {
     const bd = Math.hypot(boss.x - p.x, boss.y - p.y);
     const fa = Math.atan2(boss.y - CY, boss.x - CX);
@@ -75,11 +81,35 @@ export function botControls(w: World): Controls {
       mx = 0;
       my = 0;
     }
-    if (boss.state === 2 && bd < 260 && p.dashCd <= 0) {
+    if (boss.kind === 'nushi' && boss.state === 2 && bd < 260 && p.dashCd <= 0) {
       dash = true;
       const a = boss.angle + Math.PI / 2;
       mx = Math.cos(a);
       my = Math.sin(a);
+    }
+    // 大口が吸っているあいだは口から離れる
+    if (boss.kind === 'ooguchi' && (boss.state === 1 || boss.state === 2)) {
+      mx = (p.x - boss.x) / (bd || 1);
+      my = (p.y - boss.y) / (bd || 1);
+      if (bd < 220 && p.dashCd <= 0) dash = true;
+    }
+    // 群体の赤い筋の上にいたら、筋から横へ出る
+    for (const z of w.zombies) {
+      if (z.dead || z.state !== 1 || (z.kind !== 'guntai' && z.kind !== 'bunshin')) continue;
+      for (const a of z.aims) {
+        const c = Math.cos(a);
+        const s = Math.sin(a);
+        const rx = p.x - z.x;
+        const ry = p.y - z.y;
+        const along = rx * c + ry * s;
+        const perp = -rx * s + ry * c;
+        if (along > -20 && along < tendrilLen(z) + 20 && Math.abs(perp) < 22 + p.r + 14) {
+          const side = perp >= 0 ? 1 : -1;
+          mx = -s * side;
+          my = c * side;
+          if (p.dashCd <= 0 && z.stateT > 0.5) dash = true;
+        }
+      }
     }
     if (bd < 700) target = boss;
     // 篝火に取り付いた雑魚がいれば、ヌシが遠いうちに片付けに戻る
