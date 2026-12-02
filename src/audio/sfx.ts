@@ -593,6 +593,56 @@ export const RECIPES = {
       chain(osc(c, 'sine', 45, 30, 0, 2.0), env(c, 0, 0.2, 1.8, 0.9), o);
     },
   },
+  scream: {
+    dur: 1.2,
+    variants: 3,
+    gain: 0.42,
+    build: (c: OAC, o: AudioNode) => {
+      // 甲高く、かすれた叫び
+      const f = rnd(560, 700);
+      const v = c.createOscillator();
+      v.type = 'sawtooth';
+      v.frequency.setValueAtTime(f * 0.8, 0);
+      v.frequency.linearRampToValueAtTime(f * 1.3, 0.18);
+      v.frequency.linearRampToValueAtTime(f, 0.95);
+      const lfo = c.createOscillator();
+      lfo.frequency.value = rnd(9, 13);
+      const lg = c.createGain();
+      lg.gain.value = f * 0.05;
+      lfo.connect(lg);
+      lg.connect(v.frequency);
+      lfo.start(0);
+      lfo.stop(1.1);
+      v.start(0);
+      v.stop(1.1);
+      chain(v, filt(c, 'bandpass', 1800, 3), drive(c, 3), env(c, 0, 0.05, 0.95, 0.55), o);
+      chain(noise(c, 0, 1.0), filt(c, 'bandpass', 2600, 1.5), env(c, 0, 0.05, 0.9, 0.35), o);
+      groanVoice(c, o, 0, 0.9, f * 0.5, 6);
+    },
+  },
+  inhale: {
+    dur: 2.8,
+    variants: 1,
+    gain: 0.8,
+    build: (c: OAC, o: AudioNode) => {
+      // 大きく吸い込む風
+      chain(noise(c, 0, 2.7, 'brown'), filt(c, 'bandpass', 260, 1.2, 1300, 0, 2.5), env(c, 0, 1.5, 1.2, 1.0), o);
+      chain(noise(c, 0, 2.7), filt(c, 'bandpass', 600, 2, 2600, 0, 2.5), env(c, 0, 1.7, 1.0, 0.35), o);
+      groanVoice(c, o, 0.2, 2.3, 52, 4);
+    },
+  },
+  split: {
+    dur: 1.0,
+    variants: 2,
+    gain: 0.75,
+    build: (c: OAC, o: AudioNode) => {
+      // 肉の裂ける音
+      chain(noise(c, 0, 0.5, 'brown'), filt(c, 'lowpass', 700, 1, 200, 0, 0.5), env(c, 0, 0.01, 0.5, 1), o);
+      for (let i = 0; i < 10; i++) click(c, o, rnd(0, 0.45), rnd(300, 1200), 0.5, 0.04);
+      chain(osc(c, 'sine', 120, 40, 0, 0.5), env(c, 0, 0.005, 0.5, 0.9), o);
+      groanVoice(c, o, 0.1, 0.8, 70, 7);
+    },
+  },
   slam: {
     dur: 1.0,
     variants: 1,

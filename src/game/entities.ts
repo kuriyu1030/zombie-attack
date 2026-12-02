@@ -46,6 +46,19 @@ export class Zombie {
   fleeT = 0;
   /** 叫ぶ者などの強化 */
   buff = 0;
+  /** 強化の残り時間（0 なら時間切れのない強化） */
+  buffT = 0;
+  /** 盾持ちの盾の耐久（0 で壊れている） */
+  shieldHp = 0;
+  shieldMax = 0;
+  /** 盾に当たった光 */
+  shieldFlash = 0;
+  /** 演出・行動の間隔をとるタイマー */
+  cueT = 0;
+  /** 群体の触手の向き（予告と攻撃に使う） */
+  aims: number[] = [];
+  /** ボスの体力バーの全体量（群体は分かれた後も含めた量） */
+  bossMax = 0;
   /** 最後にダメージを受けてからの時間（体力バー表示用） */
   hurtT = 99;
   /** 挟まり検知（体の大きい敵だけ使う） */
@@ -128,6 +141,8 @@ export class Acid {
   dead = false;
   /** ボスの岩など */
   rock = false;
+  /** ボスの吐く大きな塊 */
+  big = false;
 }
 
 export class Puddle {

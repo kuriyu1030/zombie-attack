@@ -9,7 +9,10 @@ import { CELL, CX, CY, FIRE_RADIUS, GRID, BUILD_RADIUS_BASE, cellIndex, toCell, 
 import { GameMap } from './map';
 import { FlowField, type FlowSource } from './flowfield';
 import { Zombie, Bullet, Grenade, Acid, Puddle, Coin, Heal, Corpse, Structure } from './entities';
-import { ZOMBIES, type StructId } from './defs';
+import { BOSS_INFO, ZOMBIES, isBossKind, type StructId } from './defs';
+
+/** 群体が分かれた体1つの体力（元の最大体力に対する割合） */
+const COLONY_PART = 0.2;
 import { computeStats, type Mod, type Stats } from './stats';
 import { WEAPONS, weaponParams, type WeaponId, type WeaponState } from './weapons';
 import { Player } from './player';
@@ -47,7 +50,7 @@ export type WorldEvent =
   | { type: 'golden' }
   | { type: 'goldenEscaped' }
   | { type: 'bossIntro'; kind: ZombieKind; name: string; title: string }
-  | { type: 'bossDown' }
+  | { type: 'bossDown'; name: string }
   | { type: 'fireOut' }
   | { type: 'phoenix' }
   | { type: 'downed' }
@@ -92,6 +95,9 @@ export class World {
   pflow = new FlowField();
   /** 体の大きい敵（巨漢・ヌシ）用。地形の1マス隣も通れないものとして計算した道順 */
   bflow = new FlowField();
+  /** 這う者用。柵を無視して地形だけで計算した道順（マップごとに一度だけ作る） */
+  cflow = new FlowField();
+  private cflowReady = false;
   /** 地形を1マス太らせた通行不可マップ（マップごとに一度だけ作る） */
   private bigBlocked = new Uint8Array(0);
   flowDirty = true;
@@ -241,6 +247,8 @@ export class World {
 
   private bigHard = (i: number): boolean => this.map.blocked[i] === 1;
 
+  private terrainCost = (i: number): number => (this.map.blocked[i] ? Infinity : 1);
+
   updateFlow(): void {
     const gc = CX / CELL;
     const sources: FlowSource[] = [];
@@ -264,6 +272,10 @@ export class World {
     for (const s of sources) s.d0 -= minD;
     this.flow.compute(sources, this.cellCost, this.cellHard);
     this.bflow.compute(sources.slice(0, 4), this.bigCost, this.bigHard);
+    if (!this.cflowReady) {
+      this.cflow.compute(sources.slice(0, 4), this.terrainCost, this.bigHard);
+      this.cflowReady = true;
+    }
     this.flowDirty = false;
   }
 
@@ -301,8 +313,11 @@ export class World {
     } else if (elite === 3) {
       z.maxHp = z.hp = z.hp * 1.8;
     }
-    if (kind === 'nushi') {
-      z.maxHp = z.hp = def.hp * (1 + 0.55 * (n / 5 - 1)) * hpMul * 0.55 * (1 + this.difficulty * 0.3);
+    if (kind === 'shield') z.shieldHp = z.shieldMax = z.maxHp * 1.3;
+    if (isBossKind(kind)) {
+      if (kind !== 'bunshin') z.maxHp = z.hp = def.hp * (1 + 0.55 * (n / 5 - 1)) * hpMul * 0.55 * (1 + this.difficulty * 0.3);
+      // 群体は半分で分かれ、分かれた体（3つ×最大体力の2割）も倒す
+      z.bossMax = kind === 'guntai' ? z.maxHp * (0.5 + 3 * COLONY_PART) : z.maxHp;
       this.bossAlive = true;
     }
     this.zombies.push(z);
@@ -339,16 +354,34 @@ export class World {
   damageZombie(
     z: Zombie,
     dmg: number,
-    o: { crit?: boolean; angle?: number; knock?: number; burn?: number; silent?: boolean; source?: 'player' | 'turret' | 'blast' | 'chain' | 'fire' | 'other' } = {},
+    o: { crit?: boolean; angle?: number; knock?: number; burn?: number; flame?: boolean; silent?: boolean; source?: 'player' | 'turret' | 'blast' | 'chain' | 'fire' | 'other' } = {},
   ): void {
     if (z.dead) return;
     let d = dmg * (1 + z.vuln);
-    if (z.kind === 'nushi' && z.state === 5) d *= 1.5;
+    const src = o.source ?? 'player';
+    const ang = o.angle ?? Math.atan2(z.y - this.player.y, z.x - this.player.x);
+    // 弾の進む向きが、敵の向きと逆なら正面から当たった
+    const front = o.angle !== undefined && Math.cos(o.angle - z.angle) < -0.35;
+    // 盾持ち: 正面からの弾は盾が受ける（炎と爆発は回り込む）
+    if (z.kind === 'shield' && z.shieldHp > 0 && front && !o.flame && (src === 'player' || src === 'turret')) {
+      this.hitShield(z, d, ang, o.knock ?? 0);
+      return;
+    }
+    if (isBossKind(z.kind)) {
+      if (z.state === 5) d *= 1.5;
+      // 大口: 吸い込んでいる口の中は2倍
+      if (z.kind === 'ooguchi' && z.state === 2 && front) {
+        d *= 2;
+        if (z.cueT <= 0) {
+          z.cueT = 1.2;
+          this.juice.text(z.x + Math.cos(z.angle) * z.r, z.y + Math.sin(z.angle) * z.r - 30, '口の中', '#ffe08a', 20);
+        }
+      }
+      if (src === 'player') z.aggroT = 5;
+    }
     z.hp -= d;
     z.flash = 0.07;
     z.hurtT = 0;
-    if (z.kind === 'nushi' && (o.source ?? 'player') === 'player') z.aggroT = 5;
-    const ang = o.angle ?? Math.atan2(z.y - this.player.y, z.x - this.player.x);
     if (o.knock) {
       const k = o.knock / z.def.mass;
       z.kx += Math.cos(ang) * k;
@@ -367,7 +400,77 @@ export class World {
     }
     // 金ピカは撃つたびにコインをこぼす
     if (z.kind === 'golden' && fx.chance(0.5)) this.dropCoins(z.x, z.y, Math.max(1, Math.round(2 * this.coinScale())), 1);
-    if (z.hp <= 0) this.killZombie(z, ang, o.source ?? 'player', d);
+    // 群体は半分で分かれる
+    if (z.kind === 'guntai' && z.hp <= z.maxHp * 0.5) {
+      this.splitColony(z);
+      return;
+    }
+    if (z.hp <= 0) this.killZombie(z, ang, src, d);
+  }
+
+  /** 盾持ちの盾に当たった */
+  private hitShield(z: Zombie, d: number, ang: number, knock: number): void {
+    z.shieldHp -= d;
+    z.shieldFlash = 0.08;
+    const fx0 = z.x + Math.cos(z.angle) * (z.r + 3);
+    const fy0 = z.y + Math.sin(z.angle) * (z.r + 3);
+    for (let k = 0; k < 3; k++) {
+      const a = ang + Math.PI + fx.range(-0.9, 0.9);
+      this.juice.particles.spawn(PT.DEBRIS, fx0, fy0, Math.cos(a) * fx.range(80, 200), Math.sin(a) * fx.range(80, 200), fx.range(0.25, 0.5), fx.range(1.5, 3), { drag: 3, vr: fx.range(-10, 10) });
+    }
+    this.juice.number(z.x, z.y - z.r, d, false, z.id, '#a9a294');
+    this.juice.sound('structHit', z.x, z.y, 0.45, fx.range(1.25, 1.45));
+    if (knock) {
+      z.kx += Math.cos(ang) * (knock / z.def.mass) * 0.4;
+      z.ky += Math.sin(ang) * (knock / z.def.mass) * 0.4;
+    }
+    if (z.shieldHp <= 0) {
+      z.shieldHp = 0;
+      z.speed *= 1.12;
+      for (let k = 0; k < 12; k++) {
+        const a = ang + fx.range(-1.2, 1.2);
+        this.juice.particles.spawn(PT.DEBRIS, fx0, fy0, Math.cos(a) * fx.range(120, 300), Math.sin(a) * fx.range(120, 300), fx.range(0.5, 0.9), fx.range(3, 6), { drag: 2.5, vr: fx.range(-12, 12) });
+      }
+      this.juice.text(z.x, z.y - z.r - 14, '盾が割れた', '#e8d9b0', 18);
+      this.juice.sound('structHit', z.x, z.y, 0.8, 0.75);
+    }
+  }
+
+  /** 群体が三つに分かれる */
+  splitColony(z: Zombie): void {
+    if (z.dead) return;
+    z.dead = true;
+    const partHp = z.maxHp * COLONY_PART;
+    for (let i = 0; i < 3; i++) {
+      const a = z.angle + (i / 3) * Math.PI * 2 + 0.5;
+      let x = z.x + Math.cos(a) * 30;
+      let y = z.y + Math.sin(a) * 30;
+      if (this.map.isBlockedAt(x, y)) {
+        x = z.x;
+        y = z.y;
+      }
+      const b = this.spawnZombie('bunshin', x, y);
+      b.maxHp = b.hp = partHp;
+      b.bossMax = z.bossMax;
+      b.spawnT = 1;
+      b.kx = Math.cos(a) * 560;
+      b.ky = Math.sin(a) * 560;
+      b.angle = a;
+      b.aggroT = z.aggroT;
+      b.age = z.age;
+      b.variant = i;
+      b.state = 5;
+      b.windup = 1.3;
+    }
+    this.juice.stop(0.12);
+    this.juice.shake(0.9);
+    this.juice.flash('#ff6ad8', 0.25);
+    this.juice.ring(z.x, z.y, 20, 260, 0.6, '#ff8ad0', 6);
+    this.juice.kill(z.x, z.y, z.angle, z.r * 2, 3);
+    this.juice.decals.stamp('pool', z.x, z.y, 1.6, fx.range(0, 6), 0.8);
+    this.juice.sound('split', z.x, z.y, 1);
+    this.juice.sound('bossRoar', z.x, z.y, 0.6, 1.3);
+    this.juice.text(z.x, z.y - z.r - 30, '分かれた', '#ff8ad0', 26, 1.4);
   }
 
   coinScale(): number {
@@ -406,20 +509,30 @@ export class World {
       this.juice.sound('coinBig', z.x, z.y, 1);
       this.juice.text(z.x, z.y - 30, '大当たり', '#ffd56a', 26, 1.6);
     }
-    if (z.kind === 'nushi') {
-      value = 260 * (this.night / 5) * this.stats.coinGain;
-      this.bossAlive = this.zombies.some((o) => !o.dead && o.kind === 'nushi');
-      this.log.bossKilled = true;
-      this.run.bosses++;
-      this.emit({ type: 'bossDown' });
-      this.juice.stop(0.25);
-      this.juice.shake(1);
-      this.juice.flash('#ffffff', 0.5);
-      for (let i = 0; i < 4; i++) {
-        setTimeout(() => this.juice.explosion(z.x + fx.range(-40, 40), z.y + fx.range(-40, 40), 90, 1.2), i * 160);
+    const boss = isBossKind(z.kind);
+    if (boss) {
+      value = 0;
+      this.bossAlive = this.zombies.some((o) => !o.dead && isBossKind(o.kind));
+      if (!this.bossAlive) {
+        // 最後の一体を倒した
+        value = 260 * (this.night / 5) * this.stats.coinGain;
+        this.log.bossKilled = true;
+        this.run.bosses++;
+        this.emit({ type: 'bossDown', name: BOSS_INFO[z.kind]?.name ?? z.def.name });
+        this.juice.stop(0.25);
+        this.juice.shake(1);
+        this.juice.flash('#ffffff', 0.5);
+        for (let i = 0; i < 4; i++) {
+          setTimeout(() => this.juice.explosion(z.x + fx.range(-40, 40), z.y + fx.range(-40, 40), 90, 1.2), i * 160);
+        }
+      } else {
+        this.juice.stop(0.08);
+        this.juice.shake(0.6);
+        this.juice.explosion(z.x, z.y, 70, 1);
+        this.juice.text(z.x, z.y - z.r - 20, 'あと' + this.zombies.filter((o) => !o.dead && isBossKind(o.kind)).length + 'つ', '#ff8ad0', 22);
       }
     }
-    if (value > 0) this.dropCoins(z.x, z.y, Math.max(1, Math.round(value)), z.kind === 'golden' || z.kind === 'nushi' ? 14 : 4);
+    if (value > 0) this.dropCoins(z.x, z.y, Math.max(1, Math.round(value)), z.kind === 'golden' || boss ? 14 : 4);
 
     // 回復
     if (this.stats.lifesteal > 0 && !this.player.downed) {
@@ -443,11 +556,11 @@ export class World {
     c.size = spr.size * (z.elite === 2 ? 1.12 : 1);
     c.fallVx = Math.cos(angle) * Math.min(260, 80 + overkill * 2);
     c.fallVy = Math.sin(angle) * Math.min(260, 80 + overkill * 2);
-    c.life = z.kind === 'nushi' ? 30 : 10;
+    c.life = boss ? 30 : 10;
     this.corpses.push(c);
     if (this.corpses.length > 160) this.corpses.shift();
 
-    const gore = z.kind === 'brute' || z.kind === 'nushi' ? 3 : overkill > 60 ? 2 : 1;
+    const gore = z.kind === 'brute' || boss ? 3 : overkill > 60 ? 2 : 1;
     this.juice.kill(z.x, z.y, angle, z.r * 1.6, gore);
     this.juice.sound('kill', z.x, z.y, 0.8, fx.range(0.85, 1.15));
     if (z.kind === 'brute') {

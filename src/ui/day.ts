@@ -2,8 +2,8 @@ import { audio } from '../audio/engine';
 import type { SoundName } from '../audio/sfx';
 import { input } from '../core/input';
 import { CELL } from '../game/constants';
-import { STRUCTS, STRUCT_ORDER, ZOMBIES, type StructId } from '../game/defs';
-import { WEATHER_INFO, dirName, type Forecast } from '../game/director';
+import { STRUCTS, STRUCT_ORDER, ZOMBIES, isBossKind, type StructId } from '../game/defs';
+import { WEATHER_INFO, bossKindFor, dirName, type Forecast } from '../game/director';
 import type { Structure } from '../game/entities';
 import { ALL_WEAPONS, BLUEPRINTS, baseItems, blueprintCost, buyBaseItem, buyBlueprint, buyOrUpgradeWeapon, hasBlueprint, weaponOffer } from '../game/shop';
 import { buildCost, refund, repair, repairAll, repairAllCost, repairCost, sell, upgrade, upgradeCost } from '../game/structures';
@@ -119,7 +119,7 @@ export class DayUI {
     const fc = this.fc!;
     const el = this.forecastEl;
     el.innerHTML = '';
-    const kinds = fc.kinds.filter((k) => k !== 'golden' && k !== 'nushi');
+    const kinds = fc.kinds.filter((k) => k !== 'golden' && !isBossKind(k));
     const kindRow = h('div', { class: 'fc-kinds' });
     for (const k of kinds) {
       const spr = zombieSprite(k, 0, 0);
@@ -134,14 +134,18 @@ export class DayUI {
       kindRow.append(h('div', { class: 'fc-kind' + (fc.newKinds.includes(k) ? ' new' : '') }, c, h('span', { text: ZOMBIES[k].name })));
     }
     if (fc.boss) {
-      const spr = zombieSprite('nushi', 0, 0);
+      // 何が来るかは影だけ見せる
+      const spr = zombieSprite(fc.bossKind ?? bossKindFor(fc.night), 0, 0);
       const c = h('canvas', { class: 'fc-kind-img' });
       c.width = 56;
       c.height = 56;
       const ctx = c.getContext('2d')!;
       ctx.translate(28, 28);
       ctx.rotate(-Math.PI / 2);
-      ctx.drawImage(spr.c, -27, -27, 54, 54);
+      ctx.drawImage(spr.corpse, -27, -27, 54, 54);
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillStyle = '#120d0c';
+      ctx.fillRect(-28, -28, 56, 56);
       kindRow.append(h('div', { class: 'fc-kind boss' }, c, h('span', { text: '？？？' })));
     }
     // 方角

@@ -9,7 +9,8 @@
 - **夜** 篝火を守りきれば夜が明ける。倒した屍はコインを落とす。
 - **夜明け** 籤を回して力を伸ばし、カードを一枚持っていく。
 - **昼** 武器を買って鍛え、柵やタレットを建てて次の夜に備える。
-- 五夜ごとに、山の「ヌシ」が下りてくる。
+- 五夜ごとに、山の主が下りてくる。ヌシ、大口、群体。
+- 力尽きると「火種」が残る。火種で次の生存者を迎え、力を継げる。
 
 何夜まで生き延びられるか。
 
@@ -36,8 +37,8 @@ npm run build    # 型チェックとビルド
 npm run deploy   # Cloudflare Workers へ公開
 ```
 
-- `node tools/shot.mjs [title night fight boss results slot cards day over]` 画面を撮って `screenshots/` に保存する
-- `node tools/sim.mjs [夜の数] [回数]` 自動操縦で夜を早回しし、難しさの推移を見る
+- `node tools/shot.mjs [title night fight boss results slot cards day over camp legacy zoo]` 画面を撮って `screenshots/` に保存する（`BOSS=ooguchi` でボスの種類を変える）
+- `node tools/sim.mjs [夜の数] [回数]` 自動操縦で夜を早回しし、難しさの推移を見る（`node tools/sim.mjs boss 10` でボス戦だけ）
 
 TypeScript と Canvas 2D だけで作っている（ゲームエンジンなし）。
 

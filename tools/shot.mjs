@@ -1,6 +1,6 @@
 // 画面の自動撮影（見た目の確認用）
 // 使い方: node tools/shot.mjs [場面...]   例) node tools/shot.mjs title night day
-// 場面: title / night / fight / day / results / slot / cards / over / boss / camp / legacy
+// 場面: title / night / fight / day / results / slot / cards / over / boss / camp / legacy / zoo
 // 画像は screenshots/ に保存される（リポジトリには入れない）
 import { mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -62,17 +62,20 @@ const scenes = {
     await page.mouse.up();
     await sleep(150);
   },
+  // BOSS=ooguchi / guntai で他のボス、BOSS_WAIT でミリ秒を変えられる
   async boss(page) {
-    await page.evaluate(() => {
+    await page.evaluate((kind) => {
       const k = window.__kgr;
       k.game.startNewRun();
       const w = k.world();
-      w.night = 5;
-      const z = w.spawnZombie('nushi', 1200 + 380, 1200 - 120);
+      w.night = kind === 'guntai' ? 15 : kind === 'ooguchi' ? 10 : 5;
+      const z = w.spawnZombie(kind, 1200 + 380, 1200 - 120);
       z.spawnT = 1;
-    });
+      z.aggroT = 30;
+      w.player.hp = w.stats.maxHp = 9999;
+    }, process.env.BOSS ?? 'nushi');
     await page.mouse.move(W * 0.7, H * 0.4);
-    await sleep(3500);
+    await sleep(Number(process.env.BOSS_WAIT ?? 3500));
   },
   async results(page) {
     await page.evaluate(() => {
@@ -117,6 +120,70 @@ const scenes = {
     await page.keyboard.press('Digit1');
     await page.mouse.move(W * 0.56, H * 0.36);
     await sleep(2500);
+  },
+  // 敵の見本（全種類を篝火のまわりに並べ、時間を止めて撮る）
+  async zoo(page) {
+    await page.evaluate(
+      (v, x, y) => {
+        window.__zooView = v;
+        window.__zooX = x;
+        window.__zooY = y;
+      },
+      process.env.ZOO_VIEW ?? '820',
+      process.env.ZOO_X ?? '0',
+      process.env.ZOO_Y ?? '0',
+    );
+    await page.evaluate(() => window.__kgr.game.startNewRun());
+    await sleep(1500);
+    await page.evaluate(() => {
+      const k = window.__kgr;
+      const g = k.game;
+      const w = k.world();
+      k.loop.stop();
+      w.zombies.length = 0;
+      const cx = w.player.x;
+      const cy = w.player.y;
+      const small = ['walker', 'runner', 'bloater', 'spitter', 'brute', 'dog', 'golden', 'screamer', 'shield', 'crawler'];
+      small.forEach((kind, i) => {
+        const x = cx - 470 + i * 104;
+        const y = cy - 230;
+        const z = w.spawnZombie(kind, x, y);
+        z.spawnT = 1;
+        z.angle = Math.PI / 2;
+        if (kind === 'screamer') z.windup = 0.6;
+      });
+      const big = [
+        ['nushi', cx - 420, cy + 40],
+        ['ooguchi', cx - 110, cy + 60],
+        ['guntai', cx + 250, cy + 40],
+        ['bunshin', cx + 470, cy - 60],
+      ];
+      for (const [kind, x, y] of big) {
+        const z = w.spawnZombie(kind, x, y);
+        z.spawnT = 1;
+        z.angle = Math.PI / 2;
+        if (kind === 'ooguchi') {
+          z.state = 2;
+          z.stateT = 1;
+        }
+        if (kind === 'guntai') {
+          z.state = 1;
+          z.stateT = 0.7;
+          z.aims = [Math.PI / 2, Math.PI / 2 - 0.8, Math.PI / 2 + 0.8];
+        }
+      }
+      g.renderer.darkness = 0.3;
+      // 近くで見る（ZOO_VIEW で表示する高さ、ZOO_X/ZOO_Y で中心をずらす）
+      const view = Number(window.__zooView || 820);
+      g.cam.viewH = g.cam.targetViewH = view;
+      g.cam.zoom = g.cam.cssH / view;
+      g.cam.x = cx + Number(window.__zooX || 0);
+      g.cam.y = cy + Number(window.__zooY || 0);
+      g.hud.show(false);
+      document.querySelectorAll('.banner').forEach((e) => e.remove());
+      for (let i = 0; i < 3; i++) g.render(1, 1 / 60);
+    });
+    await sleep(300);
   },
   async camp(page) {
     await page.evaluate(() => {

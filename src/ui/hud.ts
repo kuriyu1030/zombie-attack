@@ -1,4 +1,6 @@
+import { clamp } from '../core/math';
 import { CX, CY, PLAY_RADIUS } from '../game/constants';
+import { BOSS_INFO, isBossKind } from '../game/defs';
 import type { Director } from '../game/director';
 import { WEAPONS } from '../game/weapons';
 import type { World } from '../game/world';
@@ -260,11 +262,19 @@ export class Hud {
 
     // ボス
     let boss = null;
-    for (const z of w.zombies) if (z.kind === 'nushi' && !z.dead) boss = z;
+    let cur = 0;
+    let max = 0;
+    for (const z of w.zombies) {
+      if (z.dead || !isBossKind(z.kind)) continue;
+      boss = boss ?? z;
+      max = Math.max(max, z.bossMax || z.maxHp);
+      // 群体は「分かれるまでの残り＋分かれた後の分」を一本のバーで見せる
+      cur += z.kind === 'guntai' ? z.hp - z.maxHp * 0.5 + (z.bossMax - z.maxHp * 0.5) : z.hp;
+    }
     toggle(this.boss, 'on', !!boss);
     if (boss) {
-      setText(this.bossName, 'ヌシ');
-      const r = Math.max(0, boss.hp / boss.maxHp);
+      setText(this.bossName, BOSS_INFO[boss.kind]?.name ?? boss.def.name);
+      const r = clamp(cur / (max || 1), 0, 1);
       setStyle(this.bossFill, 'width', `${(r * 100).toFixed(2)}%`);
       this.bossLagV = Math.max(r, this.bossLagV - dt * 0.25);
       setStyle(this.bossLag, 'width', `${(this.bossLagV * 100).toFixed(2)}%`);
@@ -312,10 +322,10 @@ export class Hud {
       if (z.dead) continue;
       const x = (z.x - CX) * k;
       const y = (z.y - CY) * k;
-      if (z.kind === 'nushi') {
+      if (isBossKind(z.kind)) {
         c.fillStyle = '#ff3a2a';
         c.beginPath();
-        c.arc(x, y, 5, 0, Math.PI * 2);
+        c.arc(x, y, z.kind === 'bunshin' ? 3.5 : 5, 0, Math.PI * 2);
         c.fill();
       } else if (z.kind === 'golden') {
         c.fillStyle = '#ffd56a';

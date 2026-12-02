@@ -1,7 +1,7 @@
 import { damp } from '../core/math';
 import { fx } from '../core/rng';
 import { PT } from '../gfx/particles';
-import { ZOMBIES } from './defs';
+import { ZOMBIES, isBossKind } from './defs';
 import type { Coin } from './entities';
 import type { World } from './world';
 
@@ -119,7 +119,7 @@ export function updatePickups(w: World, dt: number, vacuum: boolean): void {
 export function burnAway(w: World, delayMax: number): void {
   for (const z of w.zombies) {
     if (z.dead) continue;
-    z.state = z.kind === 'nushi' ? z.state : 0;
+    z.state = isBossKind(z.kind) ? z.state : 0;
     z.burn = 99;
     z.burnDps = 0;
     z.fleeT = -fx.range(0, delayMax); // 焼け落ちるまでの時間として使う
@@ -137,7 +137,7 @@ export function updateBurning(w: World, dt: number): void {
     }
     if (z.fleeT >= 0.9) {
       z.dead = true;
-      const coin = z.kind === 'golden' || z.kind === 'nushi' ? 0 : ZOMBIES[z.kind].coin * w.coinScale() * w.stats.coinGain * 0.5;
+      const coin = z.kind === 'golden' || isBossKind(z.kind) ? 0 : ZOMBIES[z.kind].coin * w.coinScale() * w.stats.coinGain * 0.5;
       if (coin >= 1) w.dropCoins(z.x, z.y, Math.round(coin), 2);
       w.juice.decals.stamp('ash', z.x, z.y, (z.r / 14) * fx.range(0.9, 1.2), fx.range(0, 6), 0.9);
       for (let k = 0; k < 8; k++) {
