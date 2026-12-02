@@ -3071,3 +3071,87 @@ input[type='range']::-moz-range-thumb {
 .legacy-list .shop-row {
   padding: 7px 0;
 }
+
+/* 建設の棚: ふだんは画面の真ん中。長くなったら、夜を迎えるボタンを避けて左へ寄る */
+.build-bar {
+  left: 16px;
+  right: 16px;
+  width: auto;
+  transform: none;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.build-bar::before,
+.build-bar::after {
+  content: '';
+  flex: 1 1 0;
+}
+
+.build-bar::after {
+  min-width: 246px;
+}
+
+.build-bar > * {
+  pointer-events: auto;
+}
+
+/* 施設が増えたら札を詰める */
+.build-items.many .build-tile {
+  width: clamp(72px, 5.6vw, 96px);
+  padding: 7px 8px 6px;
+}
+
+.build-items.many .bt-name {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.build-items.many .bt-cost {
+  font-size: 14px;
+}
+
+.build-items.many .bt-key {
+  right: 7px;
+  bottom: 6px;
+  font-size: 11px;
+}
+
+/* 操作の説明は、施設の説明の箱より上に出す */
+.hud-hint {
+  bottom: max(21vh, 192px);
+}
+
+@media (max-width: 1100px) {
+  .build-bar::after {
+    min-width: 204px;
+  }
+  .build-items.many {
+    flex-wrap: wrap;
+    max-width: calc(5 * 72px + 4 * 6px);
+  }
+  .day.many-structs .tool-hint {
+    bottom: 140px;
+  }
+  .hud-hint {
+    bottom: max(21vh, 236px);
+  }
+}
+
+.build-tile.hide {
+  display: none;
+}
+
+.bp-tile {
+  width: auto;
+  min-width: 74px;
+  border-style: dashed;
+}
+
+.bp-tile.ready .bt-lock {
+  color: var(--gold);
+}
+
+.bp-tile.on .bt-lock {
+  color: var(--ink);
+}

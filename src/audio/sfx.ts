@@ -593,6 +593,29 @@ export const RECIPES = {
       chain(osc(c, 'sine', 45, 30, 0, 2.0), env(c, 0, 0.2, 1.8, 0.9), o);
     },
   },
+  zap: {
+    dur: 0.45,
+    variants: 3,
+    gain: 0.5,
+    build: (c: OAC, o: AudioNode) => {
+      // 乾いた放電の音
+      chain(noise(c, 0, 0.3), filt(c, 'highpass', 2200, 0.8), env(c, 0, 0.002, 0.28, 0.9), o);
+      for (let i = 0; i < 12; i++) click(c, o, rnd(0, 0.25), rnd(2500, 7000), 0.5, 0.008);
+      const v = osc(c, 'square', rnd(110, 140), rnd(90, 110), 0, 0.3);
+      chain(v, filt(c, 'bandpass', 900, 3), env(c, 0, 0.002, 0.3, 0.35), o);
+    },
+  },
+  mortar: {
+    dur: 0.9,
+    variants: 2,
+    gain: 0.75,
+    build: (c: OAC, o: AudioNode) => {
+      // 筒から抜ける、こもった発射音
+      chain(osc(c, 'sine', 150, 50, 0, 0.35), env(c, 0, 0.002, 0.4, 1.2), o);
+      chain(noise(c, 0, 0.5, 'brown'), filt(c, 'lowpass', 600, 0.8, 150, 0, 0.5), env(c, 0, 0.004, 0.5, 0.9), o);
+      chain(noise(c, 0.02, 0.2), filt(c, 'bandpass', 1200, 1), env(c, 0.02, 0.002, 0.15, 0.3), o);
+    },
+  },
   scream: {
     dur: 1.2,
     variants: 3,

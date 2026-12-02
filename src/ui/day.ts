@@ -33,6 +33,7 @@ export class DayUI {
   private tabs = new Map<Tab, HTMLElement>();
   private tab: Tab = 'weapon';
   private popup: HTMLElement;
+  private bpTile!: HTMLElement;
   private startBtn: HTMLElement;
   private hold: ReturnType<typeof holdButton>;
   private shownMoney = 0;
@@ -74,6 +75,12 @@ export class DayUI {
       this.buildTiles.set(id, tile);
       this.buildBar.append(tile);
     }
+    this.bpTile = btn(h('span'), () => {
+      this.tab = 'blueprint';
+      ui('uiMove', 0.5);
+      this.refresh();
+    }, 'build-tile bp-tile');
+    this.buildBar.append(this.bpTile);
     this.root = h(
       'div',
       { class: 'day' },
@@ -236,22 +243,33 @@ export class DayUI {
   refresh(): void {
     const w = this.w;
     if (!w) return;
-    // 建設バー
+    // 建設バー（設計図のある施設だけ並べる。無いものは「設計図」の札にまとめる）
+    let locked = 0;
+    let cheapest = Infinity;
+    const many = STRUCT_ORDER.filter((id) => hasBlueprint(w, id)).length > 6;
+    toggle(this.buildBar, 'many', many);
+    toggle(this.root, 'many-structs', many);
     for (const id of STRUCT_ORDER) {
       const tile = this.buildTiles.get(id)!;
       const def = STRUCTS[id];
       const has = hasBlueprint(w, id);
+      toggle(tile, 'hide', !has);
+      if (!has) {
+        locked++;
+        cheapest = Math.min(cheapest, blueprintCost(id));
+        continue;
+      }
       const cost = buildCost(w, id);
       tile.innerHTML = '';
-      tile.append(
-        h('b', { class: 'bt-key', text: def.hotkey }),
-        h('span', { class: 'bt-name', text: def.name }),
-        has ? h('span', { class: 'bt-cost', text: yen(cost) }) : h('span', { class: 'bt-lock', text: `設計図 ${yen(blueprintCost(id))}` }),
-      );
-      toggle(tile, 'locked', !has);
-      toggle(tile, 'poor', has && w.money < cost);
+      tile.append(h('b', { class: 'bt-key', text: def.hotkey }), h('span', { class: 'bt-name', text: many ? (def.short ?? def.name) : def.name }), h('span', { class: 'bt-cost', text: yen(cost) }));
+      toggle(tile, 'poor', w.money < cost);
       toggle(tile, 'on', this.tool === id);
     }
+    this.bpTile.innerHTML = '';
+    this.bpTile.append(h('span', { class: 'bt-name', text: '設計図' }), h('span', { class: 'bt-lock', text: `あと${locked}つ` }));
+    toggle(this.bpTile, 'hide', locked === 0);
+    toggle(this.bpTile, 'on', this.tab === 'blueprint');
+    toggle(this.bpTile, 'ready', w.money >= cheapest);
     const rc = repairAllCost(w);
     this.repairBtn.innerHTML = '';
     this.repairBtn.append(h('span', { text: 'まとめて直す' }), h('small', { text: rc > 0 ? yen(rc) : '直すものはない' }));

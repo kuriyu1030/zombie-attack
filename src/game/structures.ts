@@ -1,9 +1,9 @@
 import { angleDamp, angleDiff, dist2 } from '../core/math';
 import { fx } from '../core/rng';
 import { PT } from '../gfx/particles';
-import { CELL } from './constants';
-import { STRUCTS, type StructId } from './defs';
-import type { Structure } from './entities';
+import { CELL, CX, CY } from './constants';
+import { MORTAR_MIN, STRUCTS, isBossKind, type StructId } from './defs';
+import { Grenade, type Structure, type Zombie } from './entities';
 import type { World } from './world';
 import { spawnBullet } from './combat';
 
@@ -11,6 +11,13 @@ const nightScale = (w: World): number => 1 + 0.08 * (w.night - 1);
 
 export function updateStructures(w: World, dt: number): void {
   const night = w.phase === 'night';
+  // 雷の残像
+  let bj = 0;
+  for (const b of w.bolts) {
+    b.t += dt;
+    if (b.t < b.dur) w.bolts[bj++] = b;
+  }
+  w.bolts.length = bj;
   for (const s of w.structs) {
     if (s.dead) continue;
     s.flash -= dt;
@@ -92,6 +99,175 @@ export function updateStructures(w: World, dt: number): void {
         if (t) s.angle = angleDamp(s.angle, Math.atan2(t.y - s.y, t.x - s.x), 1.5, dt);
         break;
       }
+      case 'hibuki': {
+        if (!night) {
+          s.angle += Math.sin(w.time * 0.5 + s.id) * dt * 0.3;
+          break;
+        }
+        const R = lv.range ?? 150;
+        s.retarget -= dt;
+        if (s.retarget <= 0 || !s.target || s.target.dead) {
+          s.retarget = 0.2;
+          s.target = w.nearestZombie(s.x, s.y, R + 20);
+        }
+        s.cd -= dt;
+        s.soundT -= dt;
+        const t = s.target;
+        if (t && !t.dead) {
+          const want = Math.atan2(t.y - s.y, t.x - s.x);
+          s.angle = angleDamp(s.angle, want, 9, dt);
+          if (s.cd <= 0 && Math.abs(angleDiff(s.angle, want)) < 0.4) {
+            s.cd = 1 / (lv.rof ?? 12);
+            const c = Math.cos(s.angle);
+            const sn = Math.sin(s.angle);
+            const mx = s.x + c * 20;
+            const my = s.y + sn * 20;
+            const k = w.stats.structDmg * nightScale(w) * (w.weather === 'rain' ? 0.75 : 1);
+            spawnBullet(w, mx, my, s.angle + fx.range(-0.22, 0.22), 380 * fx.range(0.85, 1.1), R * fx.range(0.8, 1), (lv.dmg ?? 3) * k, {
+              pierce: 99,
+              knock: 8,
+              kind: 1,
+              burn: 6 * k,
+              fromStruct: true,
+            });
+            s.muzzle = 0.06;
+            w.juice.light(mx, my, 120, '#ff9a3c', 0.7, 0.06);
+            if (s.soundT <= 0) {
+              s.soundT = 0.3;
+              w.juice.sound('burn', mx, my, 0.3, fx.range(0.9, 1.1));
+            }
+          }
+        }
+        break;
+      }
+      case 'mortar': {
+        s.recoil = Math.max(0, s.recoil - dt * 3);
+        if (!night) break;
+        s.cd -= dt;
+        s.retarget -= dt;
+        if (s.cd > 0 || s.retarget > 0) break;
+        s.retarget = 0.4;
+        const R = lv.range ?? 640;
+        const rad = lv.radius ?? 85;
+        // 一番固まっている所を探す（候補は最大40体）
+        let best: Zombie | null = null;
+        let bestN = 0;
+        let n = 0;
+        for (const z of w.zombies) {
+          if (z.dead || z.spawnT < 0.6) continue;
+          const d = Math.hypot(z.x - s.x, z.y - s.y);
+          if (d < MORTAR_MIN || d > R) continue;
+          if (++n > 40) break;
+          const c = w.zombiesNear(z.x, z.y, rad).length + (isBossKind(z.kind) ? 4 : 0);
+          if (c > bestN) {
+            bestN = c;
+            best = z;
+          }
+        }
+        if (!best) break;
+        // 群れの中心へ。篝火へ向かう分だけ先回りする
+        let tx = 0;
+        let ty = 0;
+        let k = 0;
+        for (const o of w.zombiesNear(best.x, best.y, rad)) {
+          tx += o.x;
+          ty += o.y;
+          k++;
+        }
+        tx /= k || 1;
+        ty /= k || 1;
+        const flight = 1.0 + Math.hypot(tx - s.x, ty - s.y) / 1400;
+        const toFire = Math.atan2(CY - ty, CX - tx);
+        tx += Math.cos(toFire) * 32 * flight;
+        ty += Math.sin(toFire) * 32 * flight;
+        s.angle = Math.atan2(ty - s.y, tx - s.x);
+        const g = new Grenade();
+        g.x = g.px = g.sx = s.x + Math.cos(s.angle) * 14;
+        g.y = g.py = g.sy = s.y + Math.sin(s.angle) * 14;
+        g.tx = tx;
+        g.ty = ty;
+        g.dur = flight;
+        g.dmg = (lv.dmg ?? 90) * w.stats.structDmg * nightScale(w);
+        g.radius = rad;
+        g.knock = 280;
+        g.thrown = true;
+        g.shell = true;
+        w.grenades.push(g);
+        s.cd = 1 / (lv.rof ?? 0.3);
+        s.recoil = 1;
+        w.juice.sound('mortar', s.x, s.y, 0.8, fx.range(0.95, 1.05));
+        w.juice.shake(0.04);
+        for (let i = 0; i < 5; i++) w.juice.particles.spawn(PT.SMOKE, g.x, g.y, fx.range(-30, 30), fx.range(-60, -20), fx.range(0.6, 1), fx.range(6, 10), { drag: 2 });
+        break;
+      }
+      case 'tesla': {
+        if (!night) {
+          s.charge = 0;
+          break;
+        }
+        const rof = lv.rof ?? 0.8;
+        s.cd -= dt;
+        s.charge = Math.min(1, s.charge + dt * rof);
+        if (s.cd > 0) break;
+        const first = w.nearestZombie(s.x, s.y, lv.range ?? 230);
+        if (!first) {
+          s.cd = 0.15;
+          break;
+        }
+        s.cd = 1 / rof;
+        s.charge = 0;
+        const hit: number[] = [];
+        const pts: number[] = [s.x, s.y - 10];
+        let cur: Zombie | null = first;
+        let dmg = (lv.dmg ?? 26) * w.stats.structDmg * nightScale(w);
+        const jumps = (lv.chain ?? 3) + 1;
+        for (let i = 0; i < jumps && cur; i++) {
+          const z: Zombie = cur;
+          hit.push(z.id);
+          pts.push(z.x, z.y);
+          // 雷は盾を回り込む（向きを渡さない）
+          w.damageZombie(z, dmg, { silent: true, source: 'turret' });
+          z.kx *= 0.2;
+          z.ky *= 0.2;
+          dmg *= 0.85;
+          let next: Zombie | null = null;
+          let bd = 150 * 150;
+          for (const o of w.zombiesNear(z.x, z.y, 150)) {
+            if (o.dead || hit.includes(o.id)) continue;
+            const d = dist2(z.x, z.y, o.x, o.y);
+            if (d < bd) {
+              bd = d;
+              next = o;
+            }
+          }
+          cur = next;
+        }
+        w.bolts.push({ pts, t: 0, dur: 0.18 });
+        w.juice.sound('zap', s.x, s.y, 0.55, fx.range(0.9, 1.15));
+        w.juice.light(s.x, s.y - 10, 170, '#bfe6ff', 0.9, 0.1);
+        break;
+      }
+      case 'bench': {
+        if (!night) break;
+        s.cd -= dt;
+        if (s.cd > 0) break;
+        s.cd = 0.5;
+        const R = lv.radius ?? 170;
+        const amount = (lv.dmg ?? 6) * 0.5 * (1 + 0.05 * (w.night - 1));
+        let any = false;
+        for (const o of w.structs) {
+          if (o.dead || o === s || o.type === 'mine' || o.hp >= o.maxHp) continue;
+          if (Math.hypot(o.x - s.x, o.y - s.y) > R) continue;
+          o.hp = Math.min(o.maxHp, o.hp + amount);
+          any = true;
+          if (fx.chance(0.6)) w.juice.particles.spawn(PT.SPARK, o.x + fx.range(-12, 12), o.y + fx.range(-12, 12), fx.range(-60, 60), fx.range(-90, -30), 0.3, 1.6, { drag: 4 });
+        }
+        if (any) {
+          s.muzzle = 0.25;
+          if (fx.chance(0.35)) w.juice.sound('structHit', s.x, s.y, 0.18, 1.9);
+        }
+        break;
+      }
       case 'lantern':
         break;
       case 'barricade':
@@ -103,7 +279,7 @@ export function updateStructures(w: World, dt: number): void {
 // ---------------- 昼の操作 ----------------
 
 /** 同じ種類を並べるほど高くなる（タレットと投光器） */
-const ESCALATE: Partial<Record<StructId, number>> = { turret: 0.22, flood: 0.15 };
+const ESCALATE: Partial<Record<StructId, number>> = { turret: 0.22, flood: 0.15, hibuki: 0.18, mortar: 0.25, tesla: 0.22, bench: 0.3 };
 
 export function buildCost(w: World, type: StructId): number {
   const base = STRUCTS[type].cost;

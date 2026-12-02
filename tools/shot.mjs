@@ -1,6 +1,6 @@
 // 画面の自動撮影（見た目の確認用）
 // 使い方: node tools/shot.mjs [場面...]   例) node tools/shot.mjs title night day
-// 場面: title / night / fight / day / results / slot / cards / over / boss / camp / legacy / zoo
+// 場面: title / night / fight / day / results / slot / cards / over / boss / camp / legacy / zoo / towers
 // 画像は screenshots/ に保存される（リポジトリには入れない）
 import { mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -113,10 +113,18 @@ const scenes = {
     await scenes.cards(page);
     await page.keyboard.press('Digit1');
     await sleep(1200);
-    await page.evaluate(() => {
-      const k = window.__kgr;
-      k.money(900);
-    });
+    // ALL_BP=1 で設計図を全部持たせる。TAB=blueprint などで店の棚を選ぶ
+    await page.evaluate(
+      (allBp, tab) => {
+        const k = window.__kgr;
+        k.money(900);
+        if (allBp) for (const id of Object.keys(k.structs)) k.world().unlocked.add('bp:' + id);
+        if (tab) k.game.day.tab = tab;
+        k.game.day.refresh();
+      },
+      !!process.env.ALL_BP,
+      process.env.TAB ?? '',
+    );
     await page.keyboard.press('Digit1');
     await page.mouse.move(W * 0.56, H * 0.36);
     await sleep(2500);
@@ -184,6 +192,60 @@ const scenes = {
       for (let i = 0; i < 3; i++) g.render(1, 1 / 60);
     });
     await sleep(300);
+  },
+  // 新しい施設が働いているところ
+  async towers(page) {
+    await page.evaluate(() => {
+      const k = window.__kgr;
+      k.game.startNewRun();
+      const w = k.world();
+      w.night = 8;
+      w.player.hp = w.stats.maxHp = 9999;
+      const fc = Math.floor(1200 / 40);
+      const plan = [
+        ['hibuki', fc + 3, fc - 1],
+        ['tesla', fc - 3, fc - 1],
+        ['mortar', fc, fc + 3],
+        ['bench', fc - 2, fc + 2],
+        ['barricade', fc + 5, fc - 2],
+        ['barricade', fc + 5, fc - 1],
+        ['barricade', fc + 5, fc],
+      ];
+      for (const [id, cx, cy] of plan) {
+        w.unlocked.add('bp:' + id);
+        const s = w.placeStruct(id, cx, cy, k.structs[id]);
+        if (id === 'barricade') s.hp = s.maxHp * 0.4;
+      }
+      w.flowDirty = true;
+    });
+    await sleep(600);
+    await page.evaluate(() => {
+      const k = window.__kgr;
+      const w = k.world();
+      const kinds = ['walker', 'walker', 'runner', 'shield', 'walker', 'crawler'];
+      for (let i = 0; i < 30; i++) {
+        const a = (i / 30) * Math.PI * 2;
+        const r = i % 3 === 0 ? 520 : 300;
+        const z = w.spawnZombie(kinds[i % kinds.length], 1200 + Math.cos(a) * r, 1200 + Math.sin(a) * r * 0.8);
+        z.spawnT = 1;
+      }
+    });
+    await sleep(Number(process.env.TOWER_WAIT ?? 1400));
+    // TOWER_VIEW を渡すと、止めて近くから見る
+    await page.evaluate((view) => {
+      const k = window.__kgr;
+      const g = k.game;
+      document.querySelectorAll('.banner, .hud-hint').forEach((e) => e.classList.remove('on'));
+      document.querySelectorAll('.banner').forEach((e) => e.remove());
+      if (!view) return;
+      k.loop.stop();
+      g.cam.viewH = g.cam.targetViewH = view;
+      g.cam.zoom = g.cam.cssH / view;
+      g.cam.x = 1200;
+      g.cam.y = 1200;
+      for (let i = 0; i < 3; i++) g.render(1, 1 / 60);
+    }, Number(process.env.TOWER_VIEW ?? 0));
+    await sleep(200);
   },
   async camp(page) {
     await page.evaluate(() => {

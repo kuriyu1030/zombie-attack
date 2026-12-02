@@ -101,6 +101,8 @@ export class Bullet {
   ricochet = 0;
   explosive = 0;
   blue = false;
+  /** 施設が撃った弾（ボスの怒りを買わない） */
+  fromStruct = false;
   dead = false;
   age = 0;
 }
@@ -122,6 +124,8 @@ export class Grenade {
   cluster = 0;
   /** 手榴弾（投げる）か弾か */
   thrown = false;
+  /** 迫撃砲の砲弾（高く上がり、落ちる所に印が出る） */
+  shell = false;
   dead = false;
   spin = 0;
 }
@@ -222,6 +226,10 @@ export class Structure {
   muzzle = 0;
   dead = false;
   barrel = 0;
+  /** 放電塔のたまり具合・迫撃砲の反動 */
+  charge = 0;
+  recoil = 0;
+  soundT = 0;
 
   constructor(def: StructDef) {
     this.def = def;

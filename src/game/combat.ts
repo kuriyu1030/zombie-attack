@@ -26,7 +26,7 @@ export function spawnBullet(
   speed: number,
   range: number,
   dmg: number,
-  o: Partial<Pick<Bullet, 'pierce' | 'knock' | 'crit' | 'kind' | 'burn' | 'ricochet' | 'explosive' | 'blue' | 'weapon'>> = {},
+  o: Partial<Pick<Bullet, 'pierce' | 'knock' | 'crit' | 'kind' | 'burn' | 'ricochet' | 'explosive' | 'blue' | 'weapon' | 'fromStruct'>> = {},
 ): Bullet {
   const b = new Bullet();
   b.x = b.px = x;
@@ -187,7 +187,7 @@ export function updateBullets(w: World, dt: number): void {
         const ang = Math.atan2(b.vy, b.vx);
         b.hits.push(z.id);
         if (b.kind === 1) {
-          w.damageZombie(z, b.dmg, { crit: b.crit, angle: ang, knock: b.knock, burn: b.burn, flame: true, silent: !b.crit, source: 'player' });
+          w.damageZombie(z, b.dmg, { crit: b.crit, angle: ang, knock: b.knock, burn: b.burn, flame: true, silent: !b.crit, source: b.fromStruct ? 'turret' : 'player' });
         } else {
           w.damageZombie(z, b.dmg, { crit: b.crit, angle: ang, knock: b.knock, burn: b.burn, source: b.kind === 2 ? 'turret' : 'player' });
         }
