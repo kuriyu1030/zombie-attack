@@ -1,0 +1,248 @@
+export type Action =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'fire'
+  | 'dash'
+  | 'reload'
+  | 'grenade'
+  | 'pause'
+  | 'next'
+  | 'prev'
+  | 'w1'
+  | 'w2'
+  | 'w3'
+  | 'w4'
+  | 'w5'
+  | 'w6'
+  | 'w7'
+  | 'confirm'
+  | 'cancel';
+
+const KEY_BINDS: Record<Action, string[]> = {
+  up: ['KeyW', 'ArrowUp'],
+  down: ['KeyS', 'ArrowDown'],
+  left: ['KeyA', 'ArrowLeft'],
+  right: ['KeyD', 'ArrowRight'],
+  fire: [],
+  dash: ['Space', 'ShiftLeft', 'ShiftRight'],
+  reload: ['KeyR'],
+  grenade: ['KeyG'],
+  pause: ['Escape', 'KeyP'],
+  next: ['KeyE'],
+  prev: ['KeyQ'],
+  w1: ['Digit1', 'Numpad1'],
+  w2: ['Digit2', 'Numpad2'],
+  w3: ['Digit3', 'Numpad3'],
+  w4: ['Digit4', 'Numpad4'],
+  w5: ['Digit5', 'Numpad5'],
+  w6: ['Digit6', 'Numpad6'],
+  w7: ['Digit7', 'Numpad7'],
+  confirm: ['Enter', 'NumpadEnter', 'Space'],
+  cancel: ['Escape', 'Backspace'],
+};
+
+/** ゲームパッド（標準マッピング）のボタン割り当て */
+const PAD_BINDS: Partial<Record<Action, number[]>> = {
+  fire: [7],
+  dash: [6, 5, 0],
+  reload: [2],
+  grenade: [3],
+  pause: [9],
+  next: [5],
+  prev: [4],
+  confirm: [0],
+  cancel: [1],
+  up: [12],
+  down: [13],
+  left: [14],
+  right: [15],
+};
+
+const PREVENT = new Set([
+  'Space',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Tab',
+  'Backspace',
+]);
+
+export class Input {
+  readonly keys = new Set<string>();
+  private pressedKeys = new Set<string>();
+  private releasedKeys = new Set<string>();
+  mouseX = 0;
+  mouseY = 0;
+  mouseInside = false;
+  readonly mouseDown = [false, false, false];
+  private mousePressed = [false, false, false];
+  private mouseReleased = [false, false, false];
+  wheel = 0;
+  lastDevice: 'kbm' | 'pad' = 'kbm';
+
+  // ゲームパッド
+  padMoveX = 0;
+  padMoveY = 0;
+  padAimX = 0;
+  padAimY = 0;
+  private padButtons: boolean[] = [];
+  private padPressed: boolean[] = [];
+
+  /** DOM の画面が前面にあるときは false（ゲーム操作を止める） */
+  gameFocus = true;
+
+  private el: HTMLElement | null = null;
+
+  attach(el: HTMLElement): void {
+    this.el = el;
+    window.addEventListener('keydown', (e) => {
+      if (PREVENT.has(e.code) && !(e.target instanceof HTMLInputElement)) e.preventDefault();
+      if (!this.keys.has(e.code)) this.pressedKeys.add(e.code);
+      this.keys.add(e.code);
+      this.lastDevice = 'kbm';
+    });
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+      this.releasedKeys.add(e.code);
+    });
+    window.addEventListener('blur', () => this.clear());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.clear();
+    });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('pointermove', (e) => {
+      const r = el.getBoundingClientRect();
+      this.mouseX = e.clientX - r.left;
+      this.mouseY = e.clientY - r.top;
+      this.mouseInside = true;
+      if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) this.lastDevice = 'kbm';
+    });
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button > 2) return;
+      this.mouseDown[e.button] = true;
+      this.mousePressed[e.button] = true;
+      this.lastDevice = 'kbm';
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (e.button > 2) return;
+      this.mouseDown[e.button] = false;
+      this.mouseReleased[e.button] = true;
+    });
+    el.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        this.wheel += Math.sign(e.deltaY);
+      },
+      { passive: false },
+    );
+  }
+
+  clear(): void {
+    this.keys.clear();
+    this.mouseDown[0] = this.mouseDown[1] = this.mouseDown[2] = false;
+    this.padButtons = [];
+  }
+
+  /** 毎フレームの最初に呼ぶ（ゲームパッドの読み取り） */
+  poll(): void {
+    const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+    let pad: Gamepad | null = null;
+    for (const p of pads) {
+      if (p && p.connected) {
+        pad = p;
+        break;
+      }
+    }
+    if (!pad) {
+      this.padMoveX = this.padMoveY = this.padAimX = this.padAimY = 0;
+      return;
+    }
+    const dz = (v: number): number => (Math.abs(v) < 0.18 ? 0 : v);
+    this.padMoveX = dz(pad.axes[0] ?? 0);
+    this.padMoveY = dz(pad.axes[1] ?? 0);
+    this.padAimX = dz(pad.axes[2] ?? 0);
+    this.padAimY = dz(pad.axes[3] ?? 0);
+    for (let i = 0; i < pad.buttons.length; i++) {
+      const b = pad.buttons[i];
+      const down = b.pressed || b.value > 0.5;
+      if (down && !this.padButtons[i]) {
+        this.padPressed[i] = true;
+        this.lastDevice = 'pad';
+      }
+      this.padButtons[i] = down;
+    }
+    if (Math.abs(this.padMoveX) + Math.abs(this.padMoveY) + Math.abs(this.padAimX) + Math.abs(this.padAimY) > 0.4) {
+      this.lastDevice = 'pad';
+    }
+  }
+
+  isDown(a: Action): boolean {
+    for (const k of KEY_BINDS[a]) if (this.keys.has(k)) return true;
+    if (a === 'fire' && this.mouseDown[0]) return true;
+    if (a === 'grenade' && this.mouseDown[2]) return true;
+    const pb = PAD_BINDS[a];
+    if (pb) for (const b of pb) if (this.padButtons[b]) return true;
+    return false;
+  }
+
+  wasPressed(a: Action): boolean {
+    for (const k of KEY_BINDS[a]) if (this.pressedKeys.has(k)) return true;
+    if (a === 'fire' && this.mousePressed[0]) return true;
+    if (a === 'grenade' && this.mousePressed[2]) return true;
+    if (a === 'next' && this.wheel > 0) return true;
+    if (a === 'prev' && this.wheel < 0) return true;
+    const pb = PAD_BINDS[a];
+    if (pb) for (const b of pb) if (this.padPressed[b]) return true;
+    return false;
+  }
+
+  keyPressed(code: string): boolean {
+    return this.pressedKeys.has(code);
+  }
+
+  mouseWasPressed(btn = 0): boolean {
+    return this.mousePressed[btn];
+  }
+
+  mouseWasReleased(btn = 0): boolean {
+    return this.mouseReleased[btn];
+  }
+
+  /** 移動入力（-1..1）。キーとスティックを合成 */
+  moveVector(): { x: number; y: number } {
+    let x = 0;
+    let y = 0;
+    if (this.isDown('left')) x -= 1;
+    if (this.isDown('right')) x += 1;
+    if (this.isDown('up')) y -= 1;
+    if (this.isDown('down')) y += 1;
+    x += this.padMoveX;
+    y += this.padMoveY;
+    const len = Math.hypot(x, y);
+    if (len > 1) {
+      x /= len;
+      y /= len;
+    }
+    return { x, y };
+  }
+
+  /** 1回の論理更新が終わったら呼ぶ（押した瞬間の情報を消す） */
+  endStep(): void {
+    this.pressedKeys.clear();
+    this.releasedKeys.clear();
+    this.mousePressed[0] = this.mousePressed[1] = this.mousePressed[2] = false;
+    this.mouseReleased[0] = this.mouseReleased[1] = this.mouseReleased[2] = false;
+    this.padPressed = [];
+    this.wheel = 0;
+  }
+
+  get element(): HTMLElement | null {
+    return this.el;
+  }
+}
+
+export const input = new Input();

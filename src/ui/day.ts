@@ -1,0 +1,392 @@
+import { audio } from '../audio/engine';
+import type { SoundName } from '../audio/sfx';
+import { input } from '../core/input';
+import { CELL } from '../game/constants';
+import { STRUCTS, STRUCT_ORDER, ZOMBIES, type StructId } from '../game/defs';
+import { WEATHER_INFO, dirName, type Forecast } from '../game/director';
+import type { Structure } from '../game/entities';
+import { ALL_WEAPONS, BLUEPRINTS, baseItems, blueprintCost, buyBaseItem, buyBlueprint, buyOrUpgradeWeapon, hasBlueprint, weaponOffer } from '../game/shop';
+import { buildCost, refund, repair, repairAll, repairAllCost, repairCost, sell, upgrade, upgradeCost } from '../game/structures';
+import { WEAPONS } from '../game/weapons';
+import type { World } from '../game/world';
+import type { Camera } from '../gfx/camera';
+import { zombieSprite } from '../gfx/sprites/zombies';
+import { h, holdButton, kanji, setStyle, setText, toggle, yen } from './dom';
+import { btn } from './screens';
+
+const ui = (name: SoundName, vol = 0.6, rate = 1): void => audio.play(name, { vol, rate });
+
+type Tab = 'weapon' | 'blueprint' | 'base';
+
+export class DayUI {
+  readonly root: HTMLElement;
+  tool: StructId | null = null;
+  selected: Structure | null = null;
+  private w: World | null = null;
+  private fc: Forecast | null = null;
+  private forecastEl: HTMLElement;
+  private moneyEl: HTMLElement;
+  private buildBar: HTMLElement;
+  private buildTiles = new Map<StructId, HTMLElement>();
+  private repairBtn: HTMLElement;
+  private shopBody: HTMLElement;
+  private tabs = new Map<Tab, HTMLElement>();
+  private tab: Tab = 'weapon';
+  private popup: HTMLElement;
+  private startBtn: HTMLElement;
+  private hold: ReturnType<typeof holdButton>;
+  private shownMoney = 0;
+  private toolHint: HTMLElement;
+
+  constructor(
+    parent: HTMLElement,
+    private onStartNight: () => void,
+  ) {
+    this.forecastEl = h('div', { class: 'forecast' });
+    this.moneyEl = h('span', { class: 'coin-num' });
+    this.buildBar = h('div', { class: 'build-items' });
+    this.repairBtn = btn('', () => this.doRepairAll(), 'build-util');
+    this.shopBody = h('div', { class: 'shop-body' });
+    const tabBar = h('div', { class: 'shop-tabs' });
+    for (const [k, label] of [
+      ['weapon', '武器'],
+      ['blueprint', '設計図'],
+      ['base', '拠点'],
+    ] as [Tab, string][]) {
+      const t = btn(label, () => {
+        this.tab = k;
+        ui('uiMove', 0.4);
+        this.refresh();
+      }, 'shop-tab');
+      this.tabs.set(k, t);
+      tabBar.append(t);
+    }
+    this.popup = h('div', { class: 'struct-pop' });
+    this.popup.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.startBtn = h('div', { class: 'start-night' }, h('div', { class: 'start-fill' }), h('span', { class: 'start-label', text: '夜を迎える' }), h('small', { text: '長押し' }));
+    this.hold = holdButton(this.startBtn, 0.45, () => {
+      ui('uiSelect', 0.8, 0.8);
+      this.onStartNight();
+    });
+    this.toolHint = h('div', { class: 'tool-hint' });
+    for (const id of STRUCT_ORDER) {
+      const tile = btn(h('span'), () => this.selectTool(id), 'build-tile');
+      this.buildTiles.set(id, tile);
+      this.buildBar.append(tile);
+    }
+    this.root = h(
+      'div',
+      { class: 'day' },
+      this.forecastEl,
+      h('div', { class: 'day-money' }, h('i', { class: 'coin-ico' }), this.moneyEl),
+      h('div', { class: 'shop' }, tabBar, this.shopBody),
+      h('div', { class: 'build-bar' }, this.buildBar, this.repairBtn),
+      this.toolHint,
+      this.popup,
+      this.startBtn,
+    );
+    parent.append(this.root);
+  }
+
+  open(w: World, fc: Forecast): void {
+    this.w = w;
+    this.fc = fc;
+    this.tool = null;
+    this.selected = null;
+    this.shownMoney = w.money;
+    // 長押しボタンを作り直す（前の夜の状態を残さない）
+    const fresh = h('div', { class: 'start-night' }, h('div', { class: 'start-fill' }), h('span', { class: 'start-label', text: '夜を迎える' }), h('small', { text: '長押し' }));
+    this.startBtn.replaceWith(fresh);
+    this.startBtn = fresh;
+    this.hold = holdButton(fresh, 0.45, () => {
+      ui('uiSelect', 0.8, 0.8);
+      this.onStartNight();
+    });
+    this.buildForecast();
+    this.refresh();
+    toggle(this.root, 'on', true);
+  }
+
+  close(): void {
+    toggle(this.root, 'on', false);
+    this.tool = null;
+    this.selected = null;
+    this.popup.classList.remove('on');
+  }
+
+  private buildForecast(): void {
+    const w = this.w!;
+    const fc = this.fc!;
+    const el = this.forecastEl;
+    el.innerHTML = '';
+    const kinds = fc.kinds.filter((k) => k !== 'golden' && k !== 'nushi');
+    const kindRow = h('div', { class: 'fc-kinds' });
+    for (const k of kinds) {
+      const spr = zombieSprite(k, 0, 0);
+      const c = h('canvas', { class: 'fc-kind-img' });
+      c.width = 56;
+      c.height = 56;
+      const ctx = c.getContext('2d')!;
+      ctx.translate(28, 28);
+      ctx.rotate(-Math.PI / 2);
+      const s = Math.min(54, spr.size * 0.85);
+      ctx.drawImage(spr.c, -s / 2, -s / 2, s, s);
+      kindRow.append(h('div', { class: 'fc-kind' + (fc.newKinds.includes(k) ? ' new' : '') }, c, h('span', { text: ZOMBIES[k].name })));
+    }
+    if (fc.boss) {
+      const spr = zombieSprite('nushi', 0, 0);
+      const c = h('canvas', { class: 'fc-kind-img' });
+      c.width = 56;
+      c.height = 56;
+      const ctx = c.getContext('2d')!;
+      ctx.translate(28, 28);
+      ctx.rotate(-Math.PI / 2);
+      ctx.drawImage(spr.c, -27, -27, 54, 54);
+      kindRow.append(h('div', { class: 'fc-kind boss' }, c, h('span', { text: '？？？' })));
+    }
+    // 方角
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '-60 -60 120 120');
+    svg.setAttribute('class', 'fc-compass');
+    const ring = document.createElementNS(svgNS, 'circle');
+    ring.setAttribute('r', '40');
+    ring.setAttribute('class', 'ring');
+    svg.append(ring);
+    for (const [label, x, y] of [
+      ['北', 0, -52],
+      ['東', 52, 0],
+      ['南', 0, 52],
+      ['西', -52, 0],
+    ] as [string, number, number][]) {
+      const t = document.createElementNS(svgNS, 'text');
+      t.setAttribute('x', String(x));
+      t.setAttribute('y', String(y + 4));
+      t.textContent = label;
+      svg.append(t);
+    }
+    const fire = document.createElementNS(svgNS, 'circle');
+    fire.setAttribute('r', '5');
+    fire.setAttribute('class', 'fire');
+    svg.append(fire);
+    for (const d of fc.dirs) {
+      const a = (d / 8) * Math.PI * 2;
+      const g = document.createElementNS(svgNS, 'path');
+      const ox = Math.cos(a);
+      const oy = Math.sin(a);
+      const px = -oy;
+      const py = ox;
+      const tip = 14;
+      const base = 40;
+      const pts = [
+        [ox * tip, oy * tip],
+        [ox * base + px * 9, oy * base + py * 9],
+        [ox * (base - 6), oy * (base - 6)],
+        [ox * base - px * 9, oy * base - py * 9],
+      ];
+      g.setAttribute('d', 'M' + pts.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' L') + ' Z');
+      g.setAttribute('class', 'arrow');
+      svg.append(g);
+    }
+    el.append(
+      h('div', { class: 'fc-head' }, h('span', { class: 'fc-tag', text: '今夜の予報' }), h('span', { class: 'fc-night', text: `第${kanji(fc.night)}夜` })),
+      h('div', { class: 'fc-weather' + (fc.boss ? ' blood' : '') }, WEATHER_INFO[fc.weather].name),
+      h('div', { class: 'fc-body' }, svg as unknown as Node, h('div', { class: 'fc-lines' }, ...fc.lines.map((l) => h('div', { text: l })))),
+      kindRow,
+      h('div', { class: 'fc-foot', text: `${fc.dirs.map(dirName).join('・')} ／ 約 ${fc.count} 体` }),
+    );
+    void w;
+  }
+
+  selectTool(id: StructId | null): void {
+    const w = this.w;
+    if (!w) return;
+    if (id && !hasBlueprint(w, id)) {
+      this.tab = 'blueprint';
+      ui('error', 0.4);
+      this.refresh();
+      return;
+    }
+    this.tool = this.tool === id ? null : id;
+    this.selected = null;
+    ui(this.tool ? 'uiSelect' : 'uiBack', 0.5);
+    this.refresh();
+  }
+
+  select(s: Structure | null): void {
+    this.selected = s;
+    if (s) this.tool = null;
+    this.refresh();
+  }
+
+  private doRepairAll(): void {
+    const w = this.w;
+    if (!w) return;
+    const n = repairAll(w);
+    if (n > 0) ui('build', 0.7);
+    else ui('error', 0.4);
+    this.refresh();
+  }
+
+  /** 値段・ボタンの状態を描き直す */
+  refresh(): void {
+    const w = this.w;
+    if (!w) return;
+    // 建設バー
+    for (const id of STRUCT_ORDER) {
+      const tile = this.buildTiles.get(id)!;
+      const def = STRUCTS[id];
+      const has = hasBlueprint(w, id);
+      const cost = buildCost(w, id);
+      tile.innerHTML = '';
+      tile.append(
+        h('b', { class: 'bt-key', text: def.hotkey }),
+        h('span', { class: 'bt-name', text: def.name }),
+        has ? h('span', { class: 'bt-cost', text: yen(cost) }) : h('span', { class: 'bt-lock', text: `設計図 ${yen(blueprintCost(id))}` }),
+      );
+      toggle(tile, 'locked', !has);
+      toggle(tile, 'poor', has && w.money < cost);
+      toggle(tile, 'on', this.tool === id);
+    }
+    const rc = repairAllCost(w);
+    this.repairBtn.innerHTML = '';
+    this.repairBtn.append(h('span', { text: 'まとめて直す' }), h('small', { text: rc > 0 ? yen(rc) : '直すものはない' }));
+    toggle(this.repairBtn, 'disabled', rc <= 0);
+
+    // 店
+    for (const [k, t] of this.tabs) toggle(t, 'on', k === this.tab);
+    this.shopBody.innerHTML = '';
+    if (this.tab === 'weapon') {
+      for (const id of ALL_WEAPONS) {
+        const o = weaponOffer(w, id);
+        const def = WEAPONS[id];
+        const pips = h('div', { class: 'pips' });
+        for (let i = 1; i <= 5; i++) pips.append(h('i', { class: i <= o.level ? (i === 5 ? 'on awake' : 'on') : '' }));
+        let action: HTMLElement;
+        if (!o.owned) {
+          action = btn(h('span', null, '買う', h('small', { text: yen(o.cost) })), () => this.buyWeapon(id), 'shop-buy' + (w.money < o.cost ? ' disabled' : ''));
+        } else if (o.cost <= 0) {
+          action = h('div', { class: 'shop-max', text: '覚醒済み' });
+        } else {
+          action = btn(h('span', null, o.awakenNext ? '覚醒' : '強化', h('small', { text: yen(o.cost) })), () => this.buyWeapon(id), 'shop-buy' + (o.awakenNext ? ' awaken' : '') + (w.money < o.cost ? ' disabled' : ''));
+        }
+        const sub = o.awakenNext ? `覚醒：${def.awaken.name}（${def.awaken.desc}）` : o.owned ? (o.cost > 0 ? `次：${o.note}` : `${def.awaken.name}：${def.awaken.desc}`) : def.desc;
+        this.shopBody.append(
+          h('div', { class: 'shop-row' + (o.owned ? ' owned' : '') }, h('div', { class: 'shop-info' }, h('div', { class: 'shop-name' }, def.name, o.owned ? pips : null), h('div', { class: 'shop-desc', text: sub })), action),
+        );
+      }
+    } else if (this.tab === 'blueprint') {
+      for (const id of BLUEPRINTS) {
+        const def = STRUCTS[id];
+        const has = hasBlueprint(w, id);
+        const cost = blueprintCost(id);
+        const action = has
+          ? h('div', { class: 'shop-max', text: '持っている' })
+          : btn(h('span', null, '買う', h('small', { text: yen(cost) })), () => {
+              if (buyBlueprint(w, id)) {
+                ui('buy', 0.8);
+                this.refresh();
+              } else ui('error', 0.4);
+            }, 'shop-buy' + (w.money < cost ? ' disabled' : ''));
+        this.shopBody.append(h('div', { class: 'shop-row' + (has ? ' owned' : '') }, h('div', { class: 'shop-info' }, h('div', { class: 'shop-name', text: def.name }), h('div', { class: 'shop-desc', text: def.desc })), action));
+      }
+    } else {
+      for (const it of baseItems(w)) {
+        const action = it.blocked
+          ? h('div', { class: 'shop-max', text: it.blocked })
+          : btn(h('span', null, '払う', h('small', { text: yen(it.cost) })), () => {
+              if (buyBaseItem(w, it.id)) {
+                ui(it.id === 'firewood' ? 'burn' : 'buy', 0.8);
+                this.refresh();
+              } else ui('error', 0.4);
+            }, 'shop-buy' + (w.money < it.cost ? ' disabled' : ''));
+        this.shopBody.append(
+          h('div', { class: 'shop-row' }, h('div', { class: 'shop-info' }, h('div', { class: 'shop-name' }, it.name, it.stage ? h('small', { class: 'stage', text: it.stage }) : null), h('div', { class: 'shop-desc', text: it.desc })), action),
+        );
+      }
+    }
+
+    // 施設の操作
+    this.buildPopup();
+    // 道具の案内
+    if (this.tool) {
+      this.toolHint.innerHTML = '';
+      this.toolHint.append(h('b', { text: STRUCTS[this.tool].name }), h('span', { text: STRUCTS[this.tool].desc }), h('small', { text: 'クリックで置く ／ 右クリック・Esc でやめる' }));
+      this.toolHint.classList.add('on');
+    } else this.toolHint.classList.remove('on');
+  }
+
+  private buyWeapon(id: (typeof ALL_WEAPONS)[number]): void {
+    const w = this.w!;
+    const r = buyOrUpgradeWeapon(w, id);
+    if (r) {
+      ui(r === 'bought' ? 'buy' : 'upgrade', 0.8);
+      if (r === 'bought') w.player.weapon = w.weapons.findIndex((x) => x.id === id);
+      this.refresh();
+    } else ui('error', 0.4);
+  }
+
+  private buildPopup(): void {
+    const w = this.w!;
+    const s = this.selected;
+    if (!s || s.dead) {
+      this.popup.classList.remove('on');
+      return;
+    }
+    const lv = s.def.levels[s.level - 1];
+    const name = lv.name ?? s.def.name;
+    const up = upgradeCost(w, s);
+    const rep = repairCost(w, s);
+    const ref = refund(s);
+    this.popup.innerHTML = '';
+    const hpRatio = s.type === 'mine' ? (s.armed ? 1 : 0) : s.hp / s.maxHp;
+    this.popup.append(
+      h('div', { class: 'pop-head' }, h('b', { text: name }), h('span', { class: 'pop-lv', text: `Lv${s.level}` })),
+      h('div', { class: 'pop-hp' }, h('div', { class: 'pop-hp-fill', style: `width:${(hpRatio * 100).toFixed(0)}%` })),
+      h(
+        'div',
+        { class: 'pop-actions' },
+        up > 0
+          ? btn(h('span', null, '強化', h('small', { text: yen(up) })), () => {
+              if (upgrade(w, s)) this.refresh();
+              else ui('error', 0.4);
+            }, 'pop-btn' + (w.money < up ? ' disabled' : ''))
+          : h('div', { class: 'pop-btn dim', text: '最大' }),
+        rep > 0
+          ? btn(h('span', null, s.type === 'mine' ? '仕掛け直す' : '直す', h('small', { text: yen(rep) })), () => {
+              if (repair(w, s)) this.refresh();
+              else ui('error', 0.4);
+            }, 'pop-btn' + (w.money < rep ? ' disabled' : ''))
+          : null,
+        btn(h('span', null, '撤去', h('small', { text: `+${yen(ref)}` })), () => {
+          sell(w, s);
+          this.selected = null;
+          this.refresh();
+        }, 'pop-btn sell'),
+      ),
+    );
+    if (s.builtToday) this.popup.append(h('div', { class: 'pop-note', text: '今日建てたものは全額もどる' }));
+    this.popup.classList.add('on');
+  }
+
+  update(dt: number, cam: Camera): void {
+    const w = this.w;
+    if (!w) return;
+    const diff = w.money - this.shownMoney;
+    this.shownMoney += diff * Math.min(1, dt * 12);
+    if (Math.abs(w.money - this.shownMoney) < 1) this.shownMoney = w.money;
+    setText(this.moneyEl, yen(this.shownMoney));
+    this.hold.update(dt, input.isDown('confirm') && !input.keys.has('Space'));
+    // 施設の操作パネルを施設の上に置く
+    const s = this.selected;
+    if (s && !s.dead) {
+      const p = cam.worldToScreen(s.x, s.y - CELL * 0.7);
+      setStyle(this.popup, 'transform', `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px) translate(-50%, -100%)`);
+    }
+  }
+
+  /** お金が変わったなど、外から状態が変わったとき */
+  changed(): void {
+    this.refresh();
+  }
+}

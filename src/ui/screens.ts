@@ -1,0 +1,802 @@
+import { audio } from '../audio/engine';
+import type { SoundName } from '../audio/sfx';
+import { easeOutBack, easeOutCubic } from '../core/math';
+import type { Rng } from '../core/rng';
+import { input } from '../core/input';
+import { CARD_BY_ID, RARITY, cardPreview, rerollCost, skipReward, type CardDef, cardGlyph } from '../game/cards';
+import type { Meta, Settings } from '../game/save';
+import { SYMBOLS, STRIP, TIER_NAME, chooseStop, evaluate, rollTier, type SlotOutcome, type SymId } from '../game/slot';
+import type { Reward } from '../game/shop';
+import type { World } from '../game/world';
+import { h, kanji, setText, yen } from './dom';
+
+export interface Screen {
+  el: HTMLElement;
+  update?(dt: number): void;
+  destroy?(): void;
+}
+
+const ui = (name: SoundName, vol = 0.6, rate = 1): void => audio.play(name, { vol, rate });
+
+/** ボタン（フォーカスを持たない div。キー操作と二重に反応しないため） */
+export function btn(label: string | Node, onClick: () => void, cls = ''): HTMLElement {
+  const el = h('div', { class: 'btn ' + cls }, typeof label === 'string' ? h('span', { text: label }) : label);
+  el.addEventListener('pointerdown', (e) => e.stopPropagation());
+  el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (el.classList.contains('disabled')) {
+      ui('error', 0.5);
+      return;
+    }
+    onClick();
+  });
+  el.addEventListener('pointerenter', () => {
+    if (!el.classList.contains('disabled')) ui('uiMove', 0.25);
+  });
+  return el;
+}
+
+/** 上下キーで選べる縦のメニュー */
+class MenuNav {
+  idx = 0;
+  constructor(private items: () => HTMLElement[]) {}
+  update(): void {
+    const list = this.items().filter((e) => !e.classList.contains('disabled') && !e.classList.contains('hide'));
+    if (list.length === 0) return;
+    let moved = false;
+    if (input.wasPressed('down') || input.keyPressed('KeyS')) {
+      this.idx = (this.idx + 1) % list.length;
+      moved = true;
+    }
+    if (input.wasPressed('up') || input.keyPressed('KeyW')) {
+      this.idx = (this.idx - 1 + list.length) % list.length;
+      moved = true;
+    }
+    if (this.idx >= list.length) this.idx = 0;
+    if (moved) ui('uiMove', 0.3);
+    list.forEach((e, i) => e.classList.toggle('focus', i === this.idx));
+    if (input.keyPressed('Enter') || input.keyPressed('NumpadEnter') || input.keyPressed('Space')) list[this.idx].click();
+  }
+}
+
+// =====================================================================
+// タイトル
+// =====================================================================
+
+export class TitleScreen implements Screen {
+  el: HTMLElement;
+  private nav: MenuNav;
+  private menu: HTMLElement;
+
+  constructor(
+    hasSave: { night: number } | null,
+    meta: Meta,
+    cb: { start: () => void; resume: () => void; records: () => void; settings: () => void },
+  ) {
+    const items: HTMLElement[] = [];
+    const add = (label: string, sub: string, fn: () => void, cls = ''): void => {
+      const el = btn(h('span', { class: 'menu-label' }, label, sub ? h('small', { text: sub }) : null), () => {
+        ui('uiSelect', 0.7);
+        fn();
+      }, 'menu-item ' + cls);
+      items.push(el);
+    };
+    if (hasSave) add('つづきから', `第${kanji(hasSave.night)}夜の前から`, cb.resume, 'primary');
+    add('はじめから', meta.records.runs === 0 ? '' : '', cb.start, hasSave ? '' : 'primary');
+    add('記録', '', cb.records);
+    add('設定', '', cb.settings);
+    this.menu = h('div', { class: 'title-menu' }, ...items);
+    this.nav = new MenuNav(() => items);
+    const best = meta.records.bestNight;
+    this.el = h(
+      'div',
+      { class: 'screen title-screen' },
+      h(
+        'div',
+        { class: 'title-logo' },
+        h('h1', { class: 'title-main', text: 'カガリビ' }),
+        h('div', { class: 'title-sub', text: '火を絶やすな。' }),
+      ),
+      h('div', { class: 'title-left' }, this.menu, best > 0 ? h('div', { class: 'title-best' }, '最高 ', h('b', { text: `第${kanji(best)}夜` })) : null),
+      h(
+        'div',
+        { class: 'title-keys' },
+        h('span', null, h('kbd', { text: 'WASD' }), '移動'),
+        h('span', null, h('kbd', { text: 'マウス' }), '狙う・撃つ'),
+        h('span', null, h('kbd', { text: 'Space' }), 'ダッシュ'),
+        h('span', null, h('kbd', { text: 'R' }), '装填'),
+        h('span', null, h('kbd', { text: '1〜7' }), '武器'),
+        h('span', null, h('kbd', { text: 'Esc' }), '一時停止'),
+      ),
+    );
+  }
+
+  update(): void {
+    this.nav.update();
+  }
+}
+
+// =====================================================================
+// 夜明けの帳簿
+// =====================================================================
+
+export class ResultsScreen implements Screen {
+  el: HTMLElement;
+  private rows: { el: HTMLElement; num: HTMLElement; target: number; fmt: (v: number) => string; sound: boolean }[] = [];
+  private t = 0;
+  private idx = 0;
+  private rowT = 0;
+  private done = false;
+  private moneyEl: HTMLElement;
+  private moneyFrom: number;
+  private moneyTo: number;
+  private moneyT = 0;
+  private next: HTMLElement;
+
+  constructor(
+    w: World,
+    rewards: Reward[],
+    moneyBefore: number,
+    private onNext: () => void,
+  ) {
+    const log = w.log;
+    const stat = (label: string, v: number, fmt: (v: number) => string = (x) => yen(x), plus = false): HTMLElement => {
+      const num = h('span', { class: 'ledger-num' + (plus ? ' plus' : '') });
+      const el = h('div', { class: 'ledger-row' + (plus ? ' reward' : '') }, h('span', { class: 'ledger-label', text: label }), h('span', { class: 'ledger-dots' }), num);
+      this.rows.push({ el, num, target: v, fmt, sound: true });
+      return el;
+    };
+    this.moneyFrom = moneyBefore;
+    this.moneyTo = w.money;
+    this.moneyEl = h('span', { class: 'ledger-total-num', text: yen(moneyBefore) });
+    this.next = btn('次へ', () => this.finish(), 'next-btn hide');
+    const fireLeft = Math.round(w.fireRatio() * 100);
+    this.el = h(
+      'div',
+      { class: 'screen results-screen' },
+      h(
+        'div',
+        { class: 'ledger' },
+        h('div', { class: 'ledger-head' }, h('div', { class: 'ledger-night', text: `第${kanji(w.night)}夜` }), h('div', { class: 'stamp stamp-pass' }, h('span', { text: '突破' }))),
+        h('div', { class: 'ledger-rule' }),
+        stat('倒した数', log.kills),
+        stat('最大コンボ', log.maxCombo),
+        stat('拾ったコイン', log.coins),
+        stat('篝火の残り', fireLeft, (x) => `${Math.round(x)}%`),
+        h('div', { class: 'ledger-rule' }),
+        ...rewards.map((r) => stat(r.label, r.value, (x) => `+${yen(x)}`, true)),
+        h('div', { class: 'ledger-rule double' }),
+        h('div', { class: 'ledger-total' }, h('span', { text: '所持金' }), this.moneyEl),
+        h('div', { class: 'ledger-note', text: w.night % 5 === 4 ? '次は血の月。何かが来る。' : rewards.length > 2 ? 'いい夜だった。' : '夜を越えた。' }),
+      ),
+      this.next,
+    );
+    for (const r of this.rows) {
+      r.el.classList.add('pending');
+      r.num.textContent = r.fmt(0);
+    }
+    this.el.addEventListener('pointerdown', () => this.skip());
+  }
+
+  private skip(): void {
+    if (this.done) return;
+    for (const r of this.rows) {
+      r.el.classList.remove('pending');
+      r.num.textContent = r.fmt(r.target);
+    }
+    this.idx = this.rows.length;
+    this.moneyT = 1;
+    setText(this.moneyEl, yen(this.moneyTo));
+    this.done = true;
+    this.next.classList.remove('hide');
+  }
+
+  private finish(): void {
+    if (!this.done) {
+      this.skip();
+      return;
+    }
+    ui('uiSelect', 0.7);
+    this.onNext();
+  }
+
+  update(dt: number): void {
+    this.t += dt;
+    if (input.wasPressed('confirm') || input.keyPressed('Enter')) {
+      if (!this.done) this.skip();
+      else this.finish();
+      return;
+    }
+    if (this.done) return;
+    if (this.t < 0.7) return; // 判子が押されるのを待つ
+    if (this.idx < this.rows.length) {
+      const r = this.rows[this.idx];
+      if (this.rowT === 0) {
+        r.el.classList.remove('pending');
+      }
+      this.rowT += dt;
+      const k = Math.min(1, this.rowT / 0.32);
+      r.num.textContent = r.fmt(Math.round(r.target * easeOutCubic(k)));
+      if (Math.floor(this.rowT * 30) !== Math.floor((this.rowT - dt) * 30) && k < 1 && r.target > 0) ui('tick', 0.18, 1 + k * 0.6);
+      if (k >= 1) {
+        this.idx++;
+        this.rowT = 0;
+        ui(r.el.classList.contains('reward') ? 'coin' : 'stamp', 0.4, r.el.classList.contains('reward') ? 1.2 : 1.4);
+      }
+      return;
+    }
+    this.moneyT = Math.min(1, this.moneyT + dt / 0.8);
+    setText(this.moneyEl, yen(Math.round(this.moneyFrom + (this.moneyTo - this.moneyFrom) * easeOutCubic(this.moneyT))));
+    if (this.moneyT >= 1) {
+      this.done = true;
+      this.next.classList.remove('hide');
+      ui('coinBig', 0.5);
+    }
+  }
+}
+
+// =====================================================================
+// スロット
+// =====================================================================
+
+const CELL_H = 96;
+
+class Reel {
+  el: HTMLElement;
+  strip: HTMLElement;
+  pos: number;
+  speed = 0;
+  state: 'spin' | 'stopping' | 'stopped' = 'spin';
+  from = 0;
+  to = 0;
+  t = 0;
+  dur = 0.45;
+  sym: SymId = 'atk';
+  tier = 0;
+  label: HTMLElement;
+
+  constructor(i: number) {
+    const L = STRIP.length;
+    this.strip = h('div', { class: 'reel-strip' });
+    for (let k = 3 * L - 1; k >= 0; k--) {
+      const s = SYMBOLS[STRIP[k % L]];
+      this.strip.append(h('div', { class: 'reel-cell' + (s.id === 'kagari' ? ' kagari' : ''), style: `--c:${s.color}` }, h('span', { text: s.glyph })));
+    }
+    this.label = h('div', { class: 'reel-label' });
+    this.el = h('div', { class: 'reel' }, h('div', { class: 'reel-window' }, this.strip, h('div', { class: 'reel-line' })), this.label);
+    this.pos = L + i * 7 + Math.random() * L * 0.5;
+    this.speed = 15 + i * 1.5;
+  }
+
+  apply(): void {
+    const L = STRIP.length;
+    const y = -(3 * L - 2 - this.pos) * CELL_H;
+    this.strip.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0)`;
+  }
+
+  update(dt: number): boolean {
+    const L = STRIP.length;
+    let landed = false;
+    if (this.state === 'spin') {
+      const before = Math.floor(this.pos);
+      this.pos += this.speed * dt;
+      if (Math.floor(this.pos) !== before && Math.random() < 0.5) ui('slotTick', 0.12, 1 + Math.random() * 0.1);
+    } else if (this.state === 'stopping') {
+      this.t += dt;
+      const k = Math.min(1, this.t / this.dur);
+      this.pos = this.from + (this.to - this.from) * easeOutBack(k);
+      if (k >= 1) {
+        this.pos = this.to;
+        this.state = 'stopped';
+        landed = true;
+      }
+    }
+    while (this.pos >= 2 * L) {
+      this.pos -= L;
+      this.from -= L;
+      this.to -= L;
+    }
+    this.apply();
+    return landed;
+  }
+
+  stop(target: number, dur: number): void {
+    const L = STRIP.length;
+    this.from = this.pos;
+    let to = Math.ceil(this.pos) + 1;
+    while (((to % L) + L) % L !== target) to++;
+    this.to = to;
+    this.t = 0;
+    this.dur = dur;
+    this.state = 'stopping';
+  }
+
+  centerIndex(): number {
+    const L = STRIP.length;
+    return ((Math.ceil(this.pos) + 1) % L + L) % L;
+  }
+}
+
+export class SlotScreen implements Screen {
+  el: HTMLElement;
+  private reels: Reel[] = [];
+  private next = 0;
+  private auto = false;
+  private autoT = 0;
+  private outcome: SlotOutcome | null = null;
+  private resultEl: HTMLElement;
+  private kindEl: HTMLElement;
+  private btnStop: HTMLElement;
+  private btnAuto: HTMLElement;
+  private btnNext: HTMLElement;
+  private picks: { sym: SymId; tier: number }[] = [];
+  private finished = false;
+  private reach = false;
+  private nextIn = -1;
+  private machine: HTMLElement;
+
+  constructor(
+    private w: World,
+    private rng: Rng,
+    private onDone: (o: SlotOutcome) => void,
+    autoDefault: boolean,
+  ) {
+    for (let i = 0; i < 3; i++) this.reels.push(new Reel(i));
+    this.resultEl = h('div', { class: 'slot-result' });
+    this.kindEl = h('div', { class: 'slot-kind' });
+    this.btnStop = btn(h('span', null, '止める', h('kbd', { text: 'Space' })), () => this.stopNext(), 'slot-stop');
+    this.btnAuto = btn('おまかせ', () => {
+      this.auto = true;
+      this.btnAuto.classList.add('disabled');
+    }, 'slot-auto');
+    this.btnNext = btn('次へ', () => this.finish(), 'next-btn hide');
+    this.machine = h('div', { class: 'slot-machine' }, h('div', { class: 'slot-reels' }, ...this.reels.map((r) => r.el)), this.kindEl);
+    this.el = h(
+      'div',
+      { class: 'screen slot-screen' },
+      h('div', { class: 'slot-head' }, h('div', { class: 'slot-title', text: '夜明けの籤' }), h('div', { class: 'slot-hint', text: '揃えば倍。三つ揃えば三倍。' })),
+      this.machine,
+      this.resultEl,
+      h('div', { class: 'slot-actions' }, this.btnStop, this.btnAuto, this.btnNext),
+    );
+    this.el.addEventListener('pointerdown', () => {
+      if (this.outcome) return;
+      this.stopNext();
+    });
+    if (autoDefault) {
+      this.auto = true;
+      this.btnAuto.classList.add('disabled');
+    }
+    for (const r of this.reels) r.apply();
+  }
+
+  private stopNext(): void {
+    if (this.next >= 3) return;
+    const r = this.reels[this.next];
+    if (r.state !== 'spin') return;
+    // 前のリールが止まりきる前でも受け付ける
+    const prev = this.picks.map((p) => p.sym);
+    const target = chooseStop(this.rng, r.centerIndex(), prev, this.w.stats.luck);
+    const dur = this.next === 2 && this.reach ? 1.1 : 0.42;
+    r.stop(target, dur);
+    r.sym = STRIP[target];
+    r.tier = rollTier(this.rng, this.w.stats.luck);
+    this.picks.push({ sym: r.sym, tier: r.tier });
+    this.next++;
+    ui('slotStop', 0.6, 1 + this.next * 0.05);
+    if (this.next === 3) this.btnStop.classList.add('disabled');
+  }
+
+  private finish(): void {
+    if (!this.outcome || this.finished) return;
+    this.finished = true;
+    ui('uiSelect', 0.7);
+    this.onDone(this.outcome);
+  }
+
+  update(dt: number): void {
+    if (this.outcome) {
+      if (this.nextIn > 0) {
+        this.nextIn -= dt;
+        if (this.nextIn <= 0) this.btnNext.classList.remove('hide');
+      }
+      if (input.wasPressed('confirm') || input.keyPressed('Enter')) this.finish();
+      for (const r of this.reels) r.update(dt);
+      return;
+    }
+    if (input.wasPressed('confirm') || input.keyPressed('Enter')) this.stopNext();
+    if (this.auto) {
+      this.autoT += dt;
+      if (this.autoT > 0.5) {
+        this.autoT = 0;
+        this.stopNext();
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      const r = this.reels[i];
+      if (r.update(dt)) {
+        // 止まった
+        const s = SYMBOLS[r.sym];
+        r.el.classList.add('stopped');
+        r.label.innerHTML = '';
+        if (r.sym === 'kagari') r.label.append(h('b', { text: '篝' }));
+        else r.label.append(h('span', { class: 'tier t' + r.tier, text: TIER_NAME[r.tier] }), h('b', { text: s.name }), h('em', { text: s.fmt(s.vals[r.tier]) }));
+        // リーチ
+        if (i === 1 && this.reels[0].sym === this.reels[1].sym && this.reels[0].state === 'stopped') {
+          this.reach = true;
+          this.machine.classList.add('reach');
+          this.reels[2].el.classList.add('reach');
+          this.reels[2].speed = 9;
+          ui('reach', 0.7);
+        }
+        if (i === 0 && this.reels[1].state === 'stopped' && this.reels[0].sym === this.reels[1].sym) {
+          // 2本目が先に止まった場合
+          this.reach = true;
+          this.machine.classList.add('reach');
+          this.reels[2].el.classList.add('reach');
+          this.reels[2].speed = 9;
+          ui('reach', 0.7);
+        }
+      }
+    }
+    if (this.reels.every((r) => r.state === 'stopped')) this.reveal();
+  }
+
+  private reveal(): void {
+    const o = evaluate(this.w, this.picks);
+    this.outcome = o;
+    this.machine.classList.remove('reach');
+    const kindText = o.kind === 'jackpot' ? '大当たり' : o.kind === 'triple' ? '三つ揃い' : o.kind === 'double' ? '二つ揃い' : '';
+    if (kindText) {
+      this.kindEl.textContent = kindText;
+      this.kindEl.className = 'slot-kind on ' + o.kind;
+      this.machine.classList.add('win-' + o.kind);
+      if (o.kind === 'jackpot' || o.kind === 'triple') ui('jackpot', 0.8);
+      else ui('double', 0.7);
+      o.reels.forEach((r, i) => {
+        if (r.mult > 1) this.reels[i].el.classList.add('match');
+      });
+    }
+    this.resultEl.innerHTML = '';
+    o.lines.forEach((l, i) => {
+      const row = h('div', { class: 'slot-line', style: `--c:${l.color};animation-delay:${0.08 * i + 0.15}s` }, h('span', { class: 'g', text: l.glyph }), h('span', { class: 'n', text: l.name }), h('span', { class: 'v', text: l.text }));
+      this.resultEl.append(row);
+    });
+    this.btnStop.classList.add('hide');
+    this.btnAuto.classList.add('hide');
+    this.nextIn = 0.35;
+  }
+}
+
+// =====================================================================
+// カード
+// =====================================================================
+
+export class CardsScreen implements Screen {
+  el: HTMLElement;
+  private row: HTMLElement;
+  private cards: CardDef[] = [];
+  private els: HTMLElement[] = [];
+  private t = 0;
+  private flipped = 0;
+  private chosen = false;
+  private rerolls = 0;
+  private reroll: HTMLElement;
+  private skip: HTMLElement;
+  private flipAt: number[] = [];
+  /** 選んでから画面を閉じるまでの待ち（ゲーム内の時間で数える） */
+  private pending: { card: CardDef | null; t: number } | null = null;
+
+  constructor(
+    private w: World,
+    private draw: () => CardDef[],
+    private onPick: (c: CardDef | null, cost: number) => void,
+  ) {
+    this.row = h('div', { class: 'cards-row' });
+    this.reroll = btn('', () => this.doReroll(), 'card-btn');
+    this.skip = btn('', () => this.doSkip(), 'card-btn');
+    this.el = h(
+      'div',
+      { class: 'screen cards-screen' },
+      h('div', { class: 'cards-title', text: '一枚、持っていけ。' }),
+      this.row,
+      h('div', { class: 'cards-actions' }, this.reroll, this.skip),
+    );
+    this.deal(this.draw());
+  }
+
+  private updateButtons(): void {
+    const cost = rerollCost(this.w.night, this.rerolls);
+    this.reroll.innerHTML = '';
+    this.reroll.append(h('span', { text: '引き直す' }), h('small', { class: 'cost', text: yen(cost) }));
+    this.reroll.classList.toggle('disabled', this.w.money < cost || this.chosen);
+    this.skip.innerHTML = '';
+    this.skip.append(h('span', { text: '見送る' }), h('small', { class: 'gain', text: `+${yen(skipReward(this.w.night))}` }));
+    this.skip.classList.toggle('disabled', this.chosen);
+  }
+
+  private deal(cards: CardDef[]): void {
+    this.cards = cards;
+    this.row.innerHTML = '';
+    this.els = [];
+    this.flipped = 0;
+    this.t = 0;
+    this.flipAt = [];
+    let at = 0.35;
+    cards.forEach((c, i) => {
+      const r = RARITY[c.rarity];
+      const prev = cardPreview(this.w, c);
+      const face = h(
+        'div',
+        { class: 'card-face' },
+        h('div', { class: 'card-glyph', text: cardGlyph(c) }),
+        h('div', { class: 'card-stamp', text: r.label }),
+        h('div', { class: 'card-name', text: c.name }),
+        h('div', { class: 'card-lines' }, ...c.lines.map((l) => h('div', { text: l }))),
+        prev.length ? h('div', { class: 'card-prev' }, ...prev.map((p) => h('div', null, h('span', { class: 'pl', text: p.label }), h('span', { class: 'pf', text: p.from }), h('i', { text: '→' }), h('span', { class: 'pt', text: p.to })))) : null,
+        c.note ? h('div', { class: 'card-note', text: c.note }) : null,
+        h('div', { class: 'card-key', text: String(i + 1) }),
+      );
+      const back = h('div', { class: 'card-back' }, h('div', { class: 'card-back-mark' }));
+      const el = h('div', { class: `card r-${c.rarity}`, style: `--rc:${r.color};--ink:${r.ink};--i:${i}` }, h('div', { class: 'card-inner' }, back, face));
+      el.addEventListener('pointerdown', (e) => e.stopPropagation());
+      el.addEventListener('click', () => this.pick(i));
+      el.addEventListener('pointerenter', () => {
+        if (el.classList.contains('flipped') && !this.chosen) ui('uiMove', 0.25, 1.2);
+      });
+      this.row.append(el);
+      this.els.push(el);
+      if (c.rarity === 'legend') {
+        el.classList.add('legend-wait');
+        at += 0.5;
+      }
+      this.flipAt.push(at);
+      at += 0.16;
+    });
+    this.updateButtons();
+    ui('cardFlip', 0.4, 0.8);
+  }
+
+  private doReroll(): void {
+    const cost = rerollCost(this.w.night, this.rerolls);
+    if (this.chosen || this.w.money < cost || this.flipped < this.cards.length) return;
+    this.w.money -= cost;
+    this.rerolls++;
+    ui('buy', 0.6);
+    this.deal(this.draw());
+  }
+
+  private doSkip(): void {
+    if (this.chosen) return;
+    this.chosen = true;
+    ui('coin', 0.6);
+    this.el.classList.add('done');
+    this.pending = { card: null, t: 0.35 };
+  }
+
+  private pick(i: number): void {
+    if (this.chosen || i >= this.cards.length) return;
+    if (!this.els[i].classList.contains('flipped')) return;
+    this.chosen = true;
+    const c = this.cards[i];
+    this.els.forEach((e, k) => e.classList.add(k === i ? 'chosen' : 'gone'));
+    ui(c.rarity === 'legend' ? 'cardLegend' : c.rarity === 'epic' ? 'cardRare' : 'uiSelect', 0.8);
+    this.updateButtons();
+    this.pending = { card: c, t: 0.7 };
+  }
+
+  update(dt: number): void {
+    this.t += dt;
+    if (this.pending) {
+      this.pending.t -= dt;
+      if (this.pending.t <= 0) {
+        const c = this.pending.card;
+        this.pending = null;
+        this.onPick(c, 0);
+      }
+      return;
+    }
+    while (this.flipped < this.cards.length && this.t >= this.flipAt[this.flipped]) {
+      const el = this.els[this.flipped];
+      const c = this.cards[this.flipped];
+      el.classList.remove('legend-wait');
+      el.classList.add('flipped');
+      ui(c.rarity === 'legend' ? 'cardLegend' : c.rarity === 'epic' ? 'cardRare' : 'cardFlip', c.rarity === 'common' ? 0.45 : 0.7);
+      this.flipped++;
+    }
+    if (this.chosen) return;
+    for (let i = 0; i < this.cards.length; i++) {
+      if (input.keyPressed(`Digit${i + 1}`) || input.keyPressed(`Numpad${i + 1}`)) this.pick(i);
+    }
+  }
+}
+
+// =====================================================================
+// 一時停止・設定
+// =====================================================================
+
+export class PauseScreen implements Screen {
+  el: HTMLElement;
+  private nav: MenuNav;
+
+  constructor(cb: { resume: () => void; settings: () => void; quit: () => void }, night: number, day: boolean) {
+    const items = [
+      btn('つづける', cb.resume, 'menu-item primary'),
+      btn('設定', cb.settings, 'menu-item'),
+      day ? btn(h('span', { class: 'menu-label' }, 'タイトルへ', h('small', { text: '昼のはじめに保存済み' })), cb.quit, 'menu-item') : btn('あきらめる', cb.quit, 'menu-item danger'),
+    ];
+    this.nav = new MenuNav(() => items);
+    this.el = h(
+      'div',
+      { class: 'screen pause-screen' },
+      h('div', { class: 'pause-box' }, h('div', { class: 'pause-title', text: '一時停止' }), h('div', { class: 'pause-night', text: `第${kanji(night)}夜` }), h('div', { class: 'pause-menu' }, ...items)),
+    );
+  }
+
+  update(): void {
+    this.nav.update();
+  }
+}
+
+export class SettingsScreen implements Screen {
+  el: HTMLElement;
+
+  constructor(s: Settings, onChange: (s: Settings) => void, onClose: () => void) {
+    const slider = (label: string, key: 'master' | 'sfx' | 'music' | 'shake'): HTMLElement => {
+      const val = h('span', { class: 'set-val', text: `${Math.round(s[key] * 100)}` });
+      const inp = h('input', { attrs: { type: 'range', min: '0', max: '100', step: '5' } }) as HTMLInputElement;
+      inp.value = String(Math.round(s[key] * 100));
+      inp.addEventListener('input', () => {
+        s[key] = Number(inp.value) / 100;
+        val.textContent = inp.value;
+        onChange(s);
+      });
+      inp.addEventListener('change', () => ui('uiMove', 0.5));
+      inp.addEventListener('pointerdown', (e) => e.stopPropagation());
+      return h('label', { class: 'set-row' }, h('span', { class: 'set-label', text: label }), inp, val);
+    };
+    const toggleRow = (label: string, key: 'numbers' | 'grain'): HTMLElement => {
+      const el = btn(s[key] ? '入' : '切', () => {
+        s[key] = !s[key];
+        el.querySelector('span')!.textContent = s[key] ? '入' : '切';
+        el.classList.toggle('off', !s[key]);
+        ui('uiSelect', 0.5);
+        onChange(s);
+      }, 'set-toggle' + (s[key] ? '' : ' off'));
+      return h('div', { class: 'set-row' }, h('span', { class: 'set-label', text: label }), el);
+    };
+    const qual = h('div', { class: 'set-choices' });
+    const opts: [Settings['quality'], string][] = [
+      ['auto', '自動'],
+      ['high', '高'],
+      ['low', '軽い'],
+    ];
+    const drawQ = (): void => {
+      qual.innerHTML = '';
+      for (const [k, label] of opts) {
+        qual.append(
+          btn(label, () => {
+            s.quality = k;
+            ui('uiSelect', 0.5);
+            onChange(s);
+            drawQ();
+          }, 'set-choice' + (s.quality === k ? ' on' : '')),
+        );
+      }
+    };
+    drawQ();
+    this.el = h(
+      'div',
+      { class: 'screen settings-screen' },
+      h(
+        'div',
+        { class: 'settings-box' },
+        h('div', { class: 'settings-title', text: '設定' }),
+        slider('全体の音量', 'master'),
+        slider('効果音', 'sfx'),
+        slider('音楽', 'music'),
+        slider('画面の揺れ', 'shake'),
+        toggleRow('ダメージの数字', 'numbers'),
+        toggleRow('フィルムの粒', 'grain'),
+        h('div', { class: 'set-row' }, h('span', { class: 'set-label', text: '画質' }), qual),
+        h('div', { class: 'settings-foot' }, btn('もどる', onClose, 'menu-item primary')),
+      ),
+    );
+  }
+
+  update(): void {
+    if (input.keyPressed('Escape') || input.keyPressed('Backspace')) {
+      const b = this.el.querySelector('.settings-foot .btn') as HTMLElement | null;
+      b?.click();
+    }
+  }
+}
+
+// =====================================================================
+// 終わり・記録
+// =====================================================================
+
+export interface GameOverInfo {
+  night: number;
+  kills: number;
+  maxCombo: number;
+  coins: number;
+  playTime: number;
+  bosses: number;
+  newBest: { night: boolean; kills: boolean; combo: boolean };
+  hidane: number;
+}
+
+export class GameOverScreen implements Screen {
+  el: HTMLElement;
+  private nav: MenuNav;
+
+  constructor(info: GameOverInfo, cb: { retry: () => void; title: () => void }) {
+    const row = (label: string, value: string, best: boolean): HTMLElement =>
+      h('div', { class: 'over-row' + (best ? ' best' : '') }, h('span', { class: 'over-label', text: label }), h('span', { class: 'over-val', text: value }), best ? h('span', { class: 'over-best', text: '更新' }) : null);
+    const min = Math.floor(info.playTime / 60);
+    const sec = Math.floor(info.playTime % 60);
+    const items = [btn('もう一度', cb.retry, 'menu-item primary'), btn('タイトルへ', cb.title, 'menu-item')];
+    this.nav = new MenuNav(() => items);
+    this.el = h(
+      'div',
+      { class: 'screen over-screen' },
+      h('div', { class: 'over-title', text: '篝火が消えた。' }),
+      h('div', { class: 'over-sub' }, h('b', { text: `第${kanji(info.night)}夜` }), 'で、灯りが途絶えた。'),
+      h(
+        'div',
+        { class: 'over-list' },
+        row('たどり着いた夜', `第${kanji(info.night)}夜`, info.newBest.night && info.night >= 2),
+        row('倒した数', yen(info.kills), info.newBest.kills && info.kills > 0),
+        row('最大コンボ', yen(info.maxCombo), info.newBest.combo && info.maxCombo >= 5),
+        row('稼いだコイン', yen(info.coins), false),
+        row('倒したヌシ', `${info.bosses}`, false),
+        row('遊んだ時間', `${min}分${String(sec).padStart(2, '0')}秒`, false),
+      ),
+      h('div', { class: 'over-menu' }, ...items),
+    );
+  }
+
+  update(): void {
+    this.nav.update();
+  }
+}
+
+export class RecordsScreen implements Screen {
+  el: HTMLElement;
+
+  constructor(meta: Meta, onClose: () => void) {
+    const r = meta.records;
+    const row = (label: string, value: string): HTMLElement => h('div', { class: 'over-row' }, h('span', { class: 'over-label', text: label }), h('span', { class: 'over-val', text: value }));
+    const hours = Math.floor(r.playTime / 3600);
+    const mins = Math.floor((r.playTime % 3600) / 60);
+    this.el = h(
+      'div',
+      { class: 'screen records-screen' },
+      h(
+        'div',
+        { class: 'settings-box' },
+        h('div', { class: 'settings-title', text: '記録' }),
+        row('最も長く生きた夜', r.bestNight ? `第${kanji(r.bestNight)}夜` : '—'),
+        row('一度に倒した最多', yen(r.bestKills)),
+        row('最大コンボ', yen(r.bestCombo)),
+        row('倒した数の合計', yen(r.totalKills)),
+        row('越えた夜の合計', yen(r.totalNights)),
+        row('倒したヌシ', yen(r.bosses)),
+        row('仕留めた金ピカ', yen(r.golden)),
+        row('籤の大当たり', yen(r.jackpots)),
+        row('挑んだ回数', yen(r.runs)),
+        row('遊んだ時間', `${hours}時間${mins}分`),
+        h('div', { class: 'settings-foot' }, btn('もどる', onClose, 'menu-item primary')),
+      ),
+    );
+  }
+
+  update(): void {
+    if (input.keyPressed('Escape') || input.keyPressed('Backspace') || input.keyPressed('Enter')) {
+      (this.el.querySelector('.settings-foot .btn') as HTMLElement | null)?.click();
+    }
+  }
+}
+
+export { CARD_BY_ID };
