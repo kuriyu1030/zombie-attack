@@ -44,7 +44,7 @@ npm run deploy   # Cloudflare Workers へ公開
 ```
 
 - `node tools/shot.mjs [title night fight boss results slot cards day over camp legacy zoo towers weather]` 画面を撮って `screenshots/` に保存する（`BOSS=ooguchi` でボスの種類、`ALL_BP=1` で設計図を全部、`TOWER_VIEW=520` で施設を近くから、`WEATHER=storm` で天候を決める。`journal` は日誌、`feat` は書き込みの知らせ）
-- `node tools/sim.mjs [夜の数] [回数]` 自動操縦で夜を早回しし、難しさの推移を見る（`node tools/sim.mjs boss 10` でボス戦だけ）
+- `node tools/sim.mjs [夜の数] [回数]` 自動操縦で夜を早回しし、難しさの推移を見る（`node tools/sim.mjs boss 10` でボス戦だけ。`DIFF=2 LEGACY=max` で、地獄を火種の継承を上げきった状態で）
 
 TypeScript と Canvas 2D だけで作っている（ゲームエンジンなし）。
 
