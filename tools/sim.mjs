@@ -1,5 +1,5 @@
 // 自動操縦で夜を早回しする（バランスと長時間動作の確認用）
-// 使い方: node tools/sim.mjs [夜の数=10] [回数=1]
+// 使い方: node tools/sim.mjs [夜の数=10] [回数=1]   （CHAR=saki DIFF=1 のように生存者と難しさも選べる）
 // 描画はせず、ゲームの更新だけを 1/60 秒刻みで回す。画面の切り替えはボタンを押して進める。
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -129,11 +129,11 @@ async function main() {
       });
       await page.goto(url + '?debug=1', { waitUntil: 'networkidle2', timeout: 60000 });
       await page.waitForFunction(() => !!window.__kgr, { timeout: 30000 });
-      await page.evaluate((startNight) => {
+      await page.evaluate((startNight, charId, diff) => {
         const k = window.__kgr;
         k.loop.stop();
         k.game.bot = true;
-        k.game.startNewRun();
+        k.game.startNewRun(charId || 'haruto', diff);
         if (startNight > 1) {
           const w = k.world();
           k.night(startNight);
@@ -147,7 +147,7 @@ async function main() {
           w.money = 0;
           k.game.startNight();
         }
-      }, startNight);
+      }, startNight, process.env.CHAR ?? '', Number(process.env.DIFF ?? 0));
       console.log(`\n=== 試行 ${run + 1} ===`);
       let reached = 1;
       for (let n = startNight; n <= maxNights; n++) {

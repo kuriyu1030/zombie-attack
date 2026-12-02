@@ -1,6 +1,6 @@
 // 画面の自動撮影（見た目の確認用）
 // 使い方: node tools/shot.mjs [場面...]   例) node tools/shot.mjs title night day
-// 場面: title / night / fight / day / results / slot / cards / over / boss
+// 場面: title / night / fight / day / results / slot / cards / over / boss / camp / legacy
 // 画像は screenshots/ に保存される（リポジトリには入れない）
 import { mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -117,6 +117,34 @@ const scenes = {
     await page.keyboard.press('Digit1');
     await page.mouse.move(W * 0.56, H * 0.36);
     await sleep(2500);
+  },
+  async camp(page) {
+    await page.evaluate(() => {
+      const g = window.__kgr.game;
+      g.meta.records.runs = 3;
+      g.meta.records.bestNight = 7;
+      g.meta.hidane = 52;
+      g.meta.survivors = ['genzo'];
+      g.openCamp();
+    });
+    await sleep(1200);
+    await page.keyboard.press('ArrowRight');
+    await sleep(600);
+  },
+  async legacy(page) {
+    await page.evaluate(() => {
+      const g = window.__kgr.game;
+      g.meta.records.runs = 3;
+      g.meta.hidane = 52;
+      g.meta.legacy = { funds: 2, wood: 1 };
+      g.showTitleScreen();
+    });
+    await sleep(700);
+    await page.evaluate(() => {
+      const items = [...document.querySelectorAll('.screens > .screen:not(.leaving) .menu-item')];
+      items.find((e) => e.textContent.includes('火種の継承'))?.click();
+    });
+    await sleep(900);
   },
   async over(page) {
     await page.evaluate(() => window.__kgr.game.startNewRun());
