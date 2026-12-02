@@ -124,6 +124,8 @@ export class World {
   nightLen = 60;
   bossAlive = false;
   phoenixUsed = 0;
+  /** 放電塔の雷（描画用。点の列と経過時間） */
+  bolts: { pts: number[]; t: number; dur: number }[] = [];
   private tmp: Zombie[] = [];
 
   constructor(
@@ -764,6 +766,7 @@ export class World {
     this.acids.length = 0;
     this.puddles.length = 0;
     this.heals.length = 0;
+    this.bolts.length = 0;
     this.bossAlive = false;
   }
 

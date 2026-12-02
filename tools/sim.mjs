@@ -132,6 +132,7 @@ async function main() {
       });
       await page.goto(url + '?debug=1', { waitUntil: 'networkidle2', timeout: 60000 });
       await page.waitForFunction(() => !!window.__kgr, { timeout: 30000 });
+      await page.evaluate((v) => (window.__simAllStructs = v), !!process.env.ALL_STRUCTS);
       await page.evaluate((startNight, charId, diff) => {
         const k = window.__kgr;
         k.loop.stop();
@@ -147,6 +148,12 @@ async function main() {
           w.fire.hp = w.fire.max;
           w.money = 30000;
           k.botDay();
+          // 新しい施設の設計図も揃えて、もう一度建てさせる
+          if (window.__simAllStructs) {
+            for (const id of ['tesla', 'hibuki', 'mortar', 'bench']) w.unlocked.add('bp:' + id);
+            w.money = 30000;
+            k.botDay();
+          }
           w.money = 0;
           k.game.startNight();
         }

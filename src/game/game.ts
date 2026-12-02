@@ -774,8 +774,9 @@ export class Game {
     audio.loop('fire', 'fireLoop', true, 0.4);
 
     // ホットキー
-    for (let i = 0; i < STRUCT_ORDER.length; i++) {
-      if (input.keyPressed(`Digit${i + 1}`) || input.keyPressed(`Numpad${i + 1}`)) this.day.selectTool(STRUCT_ORDER[i]);
+    for (const id of STRUCT_ORDER) {
+      const k = STRUCTS[id].hotkey;
+      if (input.keyPressed(`Digit${k}`) || input.keyPressed(`Numpad${k}`)) this.day.selectTool(id);
     }
     const cancel = input.keyPressed('Escape') || input.mouseWasPressed(2);
     if (cancel) {

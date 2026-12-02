@@ -203,6 +203,23 @@ export function botDay(w: World): string[] {
     spend('タレット', build(w, 'turret', fcx + dx, fcy + dy) !== null);
   }
   if (!hasBlueprint(w, 'mine') && w.money > 400) spend('設計図:地雷', buyBlueprint(w, 'mine'));
+  // 新しい施設を一つずつ試す（早回しで動きを確かめるため）
+  const extra = ['tesla', 'hibuki', 'mortar', 'bench'] as const;
+  if (w.night >= 4 && w.money > 700) {
+    const next = extra.find((id) => !hasBlueprint(w, id));
+    if (next) spend('設計図:' + next, buyBlueprint(w, next));
+  }
+  const extraSpots: [number, number][] = [
+    [2, 2],
+    [-2, -2],
+    [2, -2],
+    [-2, 2],
+  ];
+  extra.forEach((id, i) => {
+    if (!hasBlueprint(w, id) || w.structs.some((s) => s.type === id && !s.dead)) return;
+    const [dx, dy] = extraSpots[i];
+    if (w.money >= buildCost(w, id) + 60 && !w.structAt(fcx + dx, fcy + dy)) spend(id, build(w, id, fcx + dx, fcy + dy) !== null);
+  });
   // 残りは鍛錬へ（翌日の薪代だけ残す）
   const keep = 120 + 10 * w.night;
   for (let i = 0; i < 40; i++) {

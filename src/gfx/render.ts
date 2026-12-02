@@ -1,7 +1,7 @@
 import { clamp, damp, lerp, noise1 } from '../core/math';
 import { fx } from '../core/rng';
 import { CELL, CX, CY, FIRE_RADIUS } from '../game/constants';
-import { STRUCTS, isBossKind, type StructId } from '../game/defs';
+import { MORTAR_MIN, STRUCTS, isBossKind, structReach, type StructId } from '../game/defs';
 import { TENDRIL_W, tendrilLen } from '../game/bosses';
 import type { Zombie } from '../game/entities';
 import type { World } from '../game/world';
@@ -15,7 +15,7 @@ import type { Lighting } from './lighting';
 import type { Particles } from './particles';
 import { envBaseSize, envSprite } from './sprites/env';
 import { LOOKS, drawPlayerBody } from './sprites/player';
-import { bonfireBase, coinSprite, drawFloodHead, drawLantern, drawTurretHead, healSprite, structSprite } from './sprites/props';
+import { bonfireBase, coinSprite, drawFloodHead, drawHibukiHead, drawLantern, drawMortarHead, drawTeslaHead, drawTurretHead, healSprite, structSprite } from './sprites/props';
 import { shieldSprite, zombieSprite } from './sprites/zombies';
 
 export interface BuildGhost {
@@ -316,13 +316,24 @@ export class Renderer {
     // グレネード・酸
     for (const g of w.grenades) {
       const k = Math.min(1, g.t / g.dur);
-      const h = Math.sin(k * Math.PI) * (g.thrown ? 60 : 26);
+      const h = Math.sin(k * Math.PI) * (g.shell ? 170 : g.thrown ? 60 : 26);
+      if (g.shell) {
+        // 迫撃砲の落ちる所
+        ctx.globalAlpha = 0.2 + k * 0.5;
+        ctx.strokeStyle = '#ffb070';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.arc(g.tx, g.ty, g.radius * (0.4 + k * 0.6), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       ctx.globalAlpha = 0.5;
       ctx.drawImage(this.shadow, g.x - 6, g.y - 4, 12, 8);
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#2f3527';
       ctx.beginPath();
-      ctx.arc(g.x, g.y - h, g.thrown ? 4.5 : 4, 0, Math.PI * 2);
+      ctx.arc(g.x, g.y - h, g.shell ? 5.5 : g.thrown ? 4.5 : 4, 0, Math.PI * 2);
       ctx.fill();
     }
     for (const a of w.acids) {
@@ -420,6 +431,14 @@ export class Renderer {
     } else if (s.type === 'flood') {
       ctx.rotate(s.angle);
       drawFloodHead(ctx, s.level, this.darkness > 0.3);
+    } else if (s.type === 'hibuki') {
+      ctx.rotate(s.angle);
+      drawHibukiHead(ctx, s.level, s.muzzle > 0);
+    } else if (s.type === 'mortar') {
+      ctx.rotate(s.angle);
+      drawMortarHead(ctx, s.level, s.recoil);
+    } else if (s.type === 'tesla') {
+      drawTeslaHead(ctx, s.level, s.charge);
     } else if (s.type === 'lantern') {
       const sway = Math.sin(this.time * 1.7 + s.id) * 0.15;
       ctx.translate(0, -14);
@@ -665,16 +684,57 @@ export class Renderer {
     for (const g of w.grenades) {
       if (Math.floor(t * 12) % 2 === 0) {
         const k = Math.min(1, g.t / g.dur);
-        const h = Math.sin(k * Math.PI) * (g.thrown ? 60 : 26);
+        const h = Math.sin(k * Math.PI) * (g.shell ? 170 : g.thrown ? 60 : 26);
         L.glow(ctx, g.x, g.y - h, 10, '#ff3a2a', 0.9);
       }
     }
 
-    // 提灯の灯り
+    // 提灯の灯り・施設の灯
     for (const s of w.structs) {
       if (s.type === 'lantern') L.glow(ctx, s.x, s.y - 6, 22, '#ffb070', 0.35 + d * 0.4);
       if (s.type === 'mine' && s.armed && Math.floor(t * 2 + s.id) % 2 === 0) L.glow(ctx, s.x, s.y, 6, '#ff3020', 0.9);
+      if (s.type === 'hibuki') {
+        const c = Math.cos(s.angle);
+        const sn = Math.sin(s.angle);
+        const tip = 19 + s.level * 2;
+        L.glow(ctx, s.x + c * tip, s.y + sn * tip, s.muzzle > 0 ? 16 : 6, '#ff8a3a', 0.8);
+      }
+      if (s.type === 'tesla' && w.phase === 'night') L.glow(ctx, s.x, s.y, 8 + s.charge * 14, '#9fd4ff', 0.3 + s.charge * 0.5);
+      if (s.type === 'bench' && s.muzzle > 0) L.glow(ctx, s.x, s.y, 20, '#ffd08a', 0.35);
     }
+
+    // 放電塔の雷（毎フレーム形を変えて、ちらつかせる）
+    for (const bo of w.bolts) {
+      const a = 1 - bo.t / bo.dur;
+      for (const [width, col, al] of [
+        [7, '#4a8adf', 0.35],
+        [2.2, '#f0f8ff', 0.95],
+      ] as const) {
+        ctx.globalAlpha = a * al;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(bo.pts[0], bo.pts[1]);
+        for (let i = 2; i < bo.pts.length; i += 2) {
+          const x0 = bo.pts[i - 2];
+          const y0 = bo.pts[i - 1];
+          const x1 = bo.pts[i];
+          const y1 = bo.pts[i + 1];
+          const nx = -(y1 - y0);
+          const ny = x1 - x0;
+          const len = Math.hypot(nx, ny) || 1;
+          for (let k = 1; k <= 5; k++) {
+            const u = k / 6;
+            const off = fx.range(-1, 1) * Math.min(14, len * 0.12);
+            ctx.lineTo(x0 + (x1 - x0) * u + (nx / len) * off, y0 + (y1 - y0) * u + (ny / len) * off);
+          }
+          ctx.lineTo(x1, y1);
+        }
+        ctx.stroke();
+      }
+      for (let i = 2; i < bo.pts.length; i += 2) L.glow(ctx, bo.pts[i], bo.pts[i + 1], 22, '#9fd4ff', a * 0.8);
+    }
+    ctx.globalAlpha = 1;
 
     // 衝撃波の輪
     for (const r of this.juice.rings) {
@@ -901,12 +961,16 @@ export class Renderer {
     ctx.strokeRect(x - CELL / 2 + 2, y - CELL / 2 + 2, CELL - 4, CELL - 4);
     // 射程の目安
     const lv = STRUCTS[g.type].levels[0];
-    const r = g.type === 'turret' ? lv.range : g.type === 'flood' ? lv.radius : g.type === 'mine' ? lv.radius : 0;
+    const r = structReach(g.type, lv);
     if (r) {
       ctx.globalAlpha = 0.5;
       ctx.setLineDash([8, 8]);
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
+      if (g.type === 'mortar') {
+        ctx.moveTo(x + MORTAR_MIN, y);
+        ctx.arc(x, y, MORTAR_MIN, 0, Math.PI * 2);
+      }
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -921,8 +985,15 @@ export class Renderer {
     ctx.globalAlpha = 0.8 + Math.sin(this.time * 8) * 0.2;
     ctx.strokeRect(s.x - CELL / 2 + 1, s.y - CELL / 2 + 1, CELL - 2, CELL - 2);
     const lv = s.def.levels[s.level - 1];
-    const r = s.type === 'turret' ? lv.range : s.type === 'flood' || s.type === 'mine' ? lv.radius : 0;
+    const r = structReach(s.type, lv);
     if (r) {
+      if (s.type === 'mortar') {
+        ctx.globalAlpha = 0.3;
+        ctx.setLineDash([4, 8]);
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, MORTAR_MIN, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.globalAlpha = 0.45;
       ctx.setLineDash([8, 8]);
       ctx.beginPath();

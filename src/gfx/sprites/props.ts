@@ -347,6 +347,245 @@ export function drawLantern(ctx: Ctx, level: number, glow: number): void {
   ctx.fillRect(-3.5, h * 0.5 - 0.5, 7, 2);
 }
 
+
+// ---------- 火吹き台 ----------
+function hibukiBase(level: number): HTMLCanvasElement {
+  return sprite(50, 50, (ctx) => {
+    // ドラム缶を寝かせた土台と、燃料のボンベ
+    ellipsePath(ctx, -4, 0, 17, 15);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = OUT;
+    ctx.stroke();
+    ctx.fillStyle = domeFill(ctx, -4, 0, 17, level >= 3 ? '#6a3424' : '#7a3a26', 0.18, -0.45);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20,10,6,0.55)';
+    ctx.lineWidth = 1.4;
+    for (const r of [8, 13]) {
+      ctx.beginPath();
+      ctx.ellipse(-4, 0, r, r * 0.88, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // さび
+    const rnd = seeded(level * 13 + 3);
+    for (let i = 0; i < 6; i++) {
+      ctx.fillStyle = 'rgba(150,80,40,0.45)';
+      ellipsePath(ctx, -4 + (rnd() - 0.5) * 24, (rnd() - 0.5) * 22, 2 + rnd() * 3, 1.4 + rnd() * 2, rnd() * 3);
+      ctx.fill();
+    }
+    // ボンベ
+    for (const y of [-13, 13]) {
+      ellipsePath(ctx, -16, y, 6, 4.4);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = OUT;
+      ctx.stroke();
+      ctx.fillStyle = domeFill(ctx, -16, y, 6, '#c9a23a', 0.3, -0.4);
+      ctx.fill();
+    }
+  });
+}
+
+/** 火吹き台の筒（+x 向き） */
+export function drawHibukiHead(ctx: Ctx, level: number, firing: boolean): void {
+  ctx.beginPath();
+  ctx.roundRect(-6, -5, 14, 10, 3);
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = OUT;
+  ctx.stroke();
+  ctx.fillStyle = '#3a3a3e';
+  ctx.fill();
+  // 筒先が広がった管
+  ctx.beginPath();
+  ctx.moveTo(6, -2.6);
+  ctx.lineTo(18 + level * 2, -3.6 - level * 0.4);
+  ctx.lineTo(18 + level * 2, 3.6 + level * 0.4);
+  ctx.lineTo(6, 2.6);
+  ctx.closePath();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = OUT;
+  ctx.stroke();
+  ctx.fillStyle = '#56585c';
+  ctx.fill();
+  ctx.fillStyle = firing ? '#ffd08a' : '#ff7a2a';
+  circlePath(ctx, 19 + level * 2, 0, 1.6);
+  ctx.fill();
+}
+
+// ---------- 迫撃砲 ----------
+function mortarBase(level: number): HTMLCanvasElement {
+  return sprite(56, 56, (ctx) => {
+    // 土のうの輪
+    ctx.fillStyle = '#7a6a4a';
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      ellipsePath(ctx, Math.cos(a) * 21, Math.sin(a) * 21, 7, 4.6, a + Math.PI / 2);
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = OUT;
+      ctx.stroke();
+      ctx.fill();
+    }
+    // 台座
+    circlePath(ctx, 0, 0, 12);
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = OUT;
+    ctx.stroke();
+    ctx.fillStyle = domeFill(ctx, 0, 0, 12, level >= 3 ? '#4a5a4a' : '#4e5248', 0.15, -0.4);
+    ctx.fill();
+    ctx.fillStyle = '#2a2c28';
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      circlePath(ctx, Math.cos(a) * 8, Math.sin(a) * 8, 1.2);
+      ctx.fill();
+    }
+  });
+}
+
+/** 迫撃砲の筒（+x へ傾く。recoil で少し沈む） */
+export function drawMortarHead(ctx: Ctx, level: number, recoil: number): void {
+  const len = 14 + level * 2 - recoil * 4;
+  // 二脚
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(len * 0.55, 0);
+  ctx.lineTo(len * 0.3, -9);
+  ctx.moveTo(len * 0.55, 0);
+  ctx.lineTo(len * 0.3, 9);
+  ctx.stroke();
+  ctx.strokeStyle = '#6a6f6a';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  // 筒
+  ctx.beginPath();
+  ctx.roundRect(-4, -4.6, len + 4, 9.2, 3);
+  ctx.lineWidth = 2.6;
+  ctx.strokeStyle = OUT;
+  ctx.stroke();
+  ctx.fillStyle = domeFill(ctx, len * 0.4, 0, len * 0.6, '#5a6152', 0.25, -0.35);
+  ctx.fill();
+  // 筒口
+  ellipsePath(ctx, len, 0, 3.2, 4.6);
+  ctx.fillStyle = '#121210';
+  ctx.fill();
+}
+
+// ---------- 放電塔 ----------
+function teslaBase(): HTMLCanvasElement {
+  return sprite(44, 44, (ctx) => {
+    // 四本脚の鉄塔
+    ctx.strokeStyle = OUT;
+    ctx.lineWidth = 3.4;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * 17, Math.sin(a) * 17);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#6a6f76';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * 17, Math.sin(a) * 17);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(106,111,118,0.8)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-9, -9, 18, 18);
+  });
+}
+
+/** 放電塔の頭: 銅の巻き線と碍子（charge 0..1 で先端が光る） */
+export function drawTeslaHead(ctx: Ctx, level: number, charge: number): void {
+  const r = 9 + level;
+  circlePath(ctx, 0, 0, r);
+  ctx.lineWidth = 2.6;
+  ctx.strokeStyle = OUT;
+  ctx.stroke();
+  ctx.fillStyle = domeFill(ctx, 0, 0, r, '#b8733a', 0.3, -0.35);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(70,36,14,0.7)';
+  ctx.lineWidth = 1;
+  for (let k = 3; k < r; k += 2.2) {
+    ctx.beginPath();
+    ctx.arc(0, 0, k, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // 碍子
+  circlePath(ctx, 0, 0, 4);
+  ctx.fillStyle = '#d9d2c2';
+  ctx.fill();
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  circlePath(ctx, 0, 0, 2);
+  ctx.fillStyle = charge > 0.5 ? '#e8f6ff' : '#6a8aa0';
+  ctx.fill();
+}
+
+// ---------- 作業台 ----------
+function bench(level: number): HTMLCanvasElement {
+  return sprite(48, 48, (ctx) => {
+    // 天板
+    ctx.beginPath();
+    ctx.rect(-17, -12, 34, 24);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = OUT;
+    ctx.stroke();
+    ctx.fillStyle = level >= 3 ? '#8a6a44' : '#7a5c3a';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(40,24,10,0.45)';
+    ctx.lineWidth = 0.8;
+    for (const y of [-6, 0, 6]) {
+      ctx.beginPath();
+      ctx.moveTo(-16, y);
+      ctx.lineTo(16, y + 0.5);
+      ctx.stroke();
+    }
+    // 万力
+    ctx.fillStyle = '#4a4e54';
+    ctx.fillRect(10, -14, 8, 7);
+    ctx.strokeStyle = OUT;
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(10, -14, 8, 7);
+    // 金づち
+    ctx.save();
+    ctx.translate(-6, 3);
+    ctx.rotate(-0.5);
+    ctx.fillStyle = '#6a4a2a';
+    ctx.fillRect(-1, -1.2, 13, 2.4);
+    ctx.fillStyle = '#3a3c40';
+    ctx.fillRect(10, -3.6, 4, 7.2);
+    ctx.restore();
+    // スパナ
+    ctx.save();
+    ctx.translate(4, 6);
+    ctx.rotate(0.3);
+    ctx.fillStyle = '#9aa0a6';
+    ctx.fillRect(-6, -1, 11, 2);
+    ctx.beginPath();
+    ctx.arc(6, 0, 2.6, 0.6, Math.PI * 2 - 0.6);
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#9aa0a6';
+    ctx.stroke();
+    ctx.restore();
+    // 釘の箱
+    ctx.fillStyle = '#5a4a3a';
+    ctx.fillRect(-15, -10, 7, 5);
+    ctx.fillStyle = '#b8b0a0';
+    for (let i = 0; i < 4; i++) ctx.fillRect(-14 + i * 1.6, -9, 0.8, 3);
+    if (level >= 2) {
+      // 予備の板
+      ctx.fillStyle = '#9a7a52';
+      ctx.fillRect(-16, 8, 14, 3);
+      ctx.strokeStyle = OUT;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-16, 8, 14, 3);
+    }
+  });
+}
+
 export function structSprite(type: StructId, level: number, armed = true): HTMLCanvasElement {
   const key = `${type}:${level}:${armed ? 1 : 0}`;
   let c = cache.get(key);
@@ -369,6 +608,18 @@ export function structSprite(type: StructId, level: number, armed = true): HTMLC
       break;
     case 'lantern':
       c = lanternPole();
+      break;
+    case 'hibuki':
+      c = hibukiBase(level);
+      break;
+    case 'mortar':
+      c = mortarBase(level);
+      break;
+    case 'tesla':
+      c = teslaBase();
+      break;
+    case 'bench':
+      c = bench(level);
       break;
   }
   cache.set(key, c);

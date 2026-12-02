@@ -51,7 +51,7 @@ export const BOSS_INFO: Partial<Record<ZombieKind, { name: string; title: string
   bunshin: { name: '群体', title: '', hint: '' },
 };
 
-export type StructId = 'barricade' | 'turret' | 'mine' | 'wire' | 'flood' | 'lantern';
+export type StructId = 'barricade' | 'turret' | 'mine' | 'wire' | 'flood' | 'lantern' | 'hibuki' | 'mortar' | 'tesla' | 'bench';
 
 export interface StructLevel {
   hp: number;
@@ -63,6 +63,8 @@ export interface StructLevel {
   radius?: number;
   slow?: number;
   attract?: number;
+  /** 放電塔: 跳ね移る回数 */
+  chain?: number;
   name?: string;
 }
 
@@ -79,6 +81,8 @@ export interface StructDef {
   pathCost: (hp: number) => number;
   levels: StructLevel[];
   hotkey: string;
+  /** 建設の棚が混んだときの短い名前 */
+  short?: string;
 }
 
 export const STRUCTS: Record<StructId, StructDef> = {
@@ -100,6 +104,7 @@ export const STRUCTS: Record<StructId, StructDef> = {
   turret: {
     id: 'turret',
     name: '機銃タレット',
+    short: 'タレット',
     desc: '近づく奴を自動で撃つ。',
     cost: 140,
     blueprint: 0,
@@ -160,6 +165,7 @@ export const STRUCTS: Record<StructId, StructDef> = {
   lantern: {
     id: 'lantern',
     name: '誘い提灯',
+    short: '提灯',
     desc: '奴らは灯りに寄ってくる。罠の前に吊るせ。',
     cost: 90,
     blueprint: 300,
@@ -172,6 +178,86 @@ export const STRUCTS: Record<StructId, StructDef> = {
       { hp: 400, up: 0, attract: 15 },
     ],
   },
+  hibuki: {
+    id: 'hibuki',
+    name: '火吹き台',
+    desc: '近づいた群れに火を吹きかける。盾も燃やす。',
+    cost: 180,
+    blueprint: 260,
+    blocks: true,
+    pathCost: (hp) => 1 + hp / 15,
+    hotkey: '7',
+    levels: [
+      { hp: 220, up: 200, dmg: 3.2, rof: 12, range: 150 },
+      { hp: 300, up: 360, dmg: 4.4, rof: 14, range: 175 },
+      { hp: 400, up: 0, dmg: 6, rof: 16, range: 200 },
+    ],
+  },
+  mortar: {
+    id: 'mortar',
+    name: '迫撃砲',
+    desc: '遠くの群れの真ん中に弾を落とす。近すぎる相手は撃てない。',
+    cost: 260,
+    blueprint: 420,
+    blocks: true,
+    pathCost: (hp) => 1 + hp / 15,
+    hotkey: '8',
+    levels: [
+      { hp: 220, up: 260, dmg: 90, rof: 0.3, range: 640, radius: 85 },
+      { hp: 300, up: 460, dmg: 130, rof: 0.36, range: 700, radius: 95 },
+      { hp: 400, up: 0, dmg: 180, rof: 0.42, range: 760, radius: 105 },
+    ],
+  },
+  tesla: {
+    id: 'tesla',
+    name: '放電塔',
+    desc: '近くの奴に雷を落とす。雷は隣の奴へ跳ね移る。',
+    cost: 240,
+    blueprint: 380,
+    blocks: true,
+    pathCost: (hp) => 1 + hp / 15,
+    hotkey: '9',
+    levels: [
+      { hp: 200, up: 240, dmg: 26, rof: 0.8, range: 230, chain: 3 },
+      { hp: 280, up: 420, dmg: 36, rof: 0.95, range: 250, chain: 4 },
+      { hp: 380, up: 0, dmg: 48, rof: 1.1, range: 270, chain: 6 },
+    ],
+  },
+  bench: {
+    id: 'bench',
+    name: '作業台',
+    desc: '夜のあいだ、まわりの施設を少しずつ直す。',
+    cost: 160,
+    blueprint: 240,
+    blocks: true,
+    pathCost: (hp) => 1 + hp / 15,
+    hotkey: '0',
+    levels: [
+      { hp: 180, up: 180, dmg: 6, radius: 170 },
+      { hp: 240, up: 320, dmg: 10, radius: 200 },
+      { hp: 320, up: 0, dmg: 16, radius: 230 },
+    ],
+  },
 };
 
-export const STRUCT_ORDER: StructId[] = ['barricade', 'turret', 'mine', 'wire', 'flood', 'lantern'];
+export const STRUCT_ORDER: StructId[] = ['barricade', 'turret', 'mine', 'wire', 'flood', 'lantern', 'hibuki', 'mortar', 'tesla', 'bench'];
+
+/** 迫撃砲が撃てない近さ */
+export const MORTAR_MIN = 180;
+
+/** 射程・効果範囲の目安（建てるときと選んだときに輪で見せる） */
+export function structReach(type: StructId, lv: StructLevel): number {
+  switch (type) {
+    case 'turret':
+    case 'hibuki':
+    case 'mortar':
+    case 'tesla':
+      return lv.range ?? 0;
+    case 'flood':
+    case 'mine':
+    case 'bench':
+      return lv.radius ?? 0;
+    default:
+      return 0;
+  }
+}
