@@ -1,6 +1,6 @@
 // 画面の自動撮影（見た目の確認用）
 // 使い方: node tools/shot.mjs [場面...]   例) node tools/shot.mjs title night day
-// 場面: title / night / fight / day / results / slot / cards / over / boss / camp / legacy / zoo / towers / weather
+// 場面: title / night / fight / day / results / slot / cards / over / boss / camp / legacy / zoo / towers / weather / journal / feat
 // 画像は screenshots/ に保存される（リポジトリには入れない）
 import { mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -28,6 +28,41 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const scenes = {
   async title(page) {
     await sleep(2500);
+  },
+  // 山の日誌（いくつか書き込んだ状態）
+  async journal(page) {
+    await sleep(1500);
+    await page.evaluate(() => {
+      const g = window.__kgr.game;
+      const m = g.meta;
+      m.records.runs = Math.max(3, m.records.runs);
+      const now = Date.now();
+      for (const id of ['n1', 'n5', 'n10', 'b_nushi', 'c50', 'g1', 'elite', 'firesafe', 'awaken', 'jackpot', 'rich', 'sky10']) {
+        if (!m.achievements.includes(id)) m.achievements.push(id);
+        m.featAt[id] = now - Math.floor(Math.random() * 9) * 86400000;
+      }
+      g.showTitleScreen();
+    });
+    await sleep(400);
+    await page.evaluate(() => {
+      const item = [...document.querySelectorAll('.menu-item')].find((e) => e.textContent.includes('山の日誌'));
+      item?.click();
+    });
+    await sleep(900);
+  },
+  // 日誌に書いた知らせ（夜の最中）
+  async feat(page) {
+    await page.evaluate(() => window.__kgr.game.startNewRun());
+    await sleep(3200);
+    await page.evaluate(() => {
+      const g = window.__kgr.game;
+      document.querySelectorAll('.banner, .hud-hint').forEach((e) => e.classList.remove('on'));
+      g.meta.achievements = g.meta.achievements.filter((id) => id !== 'n1' && id !== 'c50');
+      const w = g.world;
+      w.run.maxCombo = 60;
+      g.checkFeats('dawn');
+    });
+    await sleep(1300);
   },
   async night(page) {
     await page.evaluate(() => window.__kgr.game.startNewRun());

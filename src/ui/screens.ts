@@ -1,4 +1,5 @@
 import { audio } from '../audio/engine';
+import { FEATS, FEAT_BY_ID } from '../game/feats';
 import type { SoundName } from '../audio/sfx';
 import { easeOutBack, easeOutCubic } from '../core/math';
 import type { Rng } from '../core/rng';
@@ -71,7 +72,7 @@ export class TitleScreen implements Screen {
   constructor(
     hasSave: { night: number } | null,
     meta: Meta,
-    cb: { start: () => void; resume: () => void; legacy: () => void; records: () => void; settings: () => void },
+    cb: { start: () => void; resume: () => void; legacy: () => void; records: () => void; journal: () => void; settings: () => void },
   ) {
     const items: HTMLElement[] = [];
     const add = (label: string, sub: string, fn: () => void, cls = ''): void => {
@@ -85,6 +86,7 @@ export class TitleScreen implements Screen {
     add('はじめから', meta.records.runs === 0 ? '' : '', cb.start, hasSave ? '' : 'primary');
     if (meta.records.runs > 0) add('火種の継承', `火種 ${yen(meta.hidane)}`, cb.legacy);
     add('記録', '', cb.records);
+    if (meta.records.runs > 0 || meta.achievements.length > 0) add('山の日誌', `${meta.achievements.filter((id) => FEAT_BY_ID.has(id)).length} ／ ${FEATS.length}`, cb.journal);
     add('設定', '', cb.settings);
     this.menu = h('div', { class: 'title-menu' }, ...items);
     this.nav = new MenuNav(() => items);

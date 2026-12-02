@@ -31,6 +31,11 @@ export interface NightLog {
   goldenKilled: number;
   bossKilled: boolean;
   killsByKind: Partial<Record<ZombieKind, number>>;
+  /** 雷で倒れた数・燃えて倒れた数・変異体を倒した数・受けた傷 */
+  skyKills: number;
+  burnKills: number;
+  eliteKills: number;
+  hurt: number;
 }
 
 export interface RunLog {
@@ -69,6 +74,10 @@ export const emptyNightLog = (): NightLog => ({
   goldenKilled: 0,
   bossKilled: false,
   killsByKind: {},
+  skyKills: 0,
+  burnKills: 0,
+  eliteKills: 0,
+  hurt: 0,
 });
 
 export class World {
@@ -506,6 +515,8 @@ export class World {
     this.log.kills++;
     this.run.kills++;
     this.log.killsByKind[z.kind] = (this.log.killsByKind[z.kind] ?? 0) + 1;
+    if (source === 'fire') this.log.burnKills++;
+    if (z.elite) this.log.eliteKills++;
 
     // 報酬
     let coin = def.coin;
@@ -657,6 +668,7 @@ export class World {
     if (p.downed || p.inv > 0 || this.phase !== 'night') return;
     const d = dmg * (1 - this.stats.armor);
     p.hp -= d;
+    this.log.hurt += d;
     p.inv = 0.55;
     p.hurtT = 0;
     p.vx += Math.cos(angle) * 260;

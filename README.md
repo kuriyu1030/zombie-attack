@@ -12,6 +12,7 @@
 - 夜ごとに天候が変わる。霧、雨、満月、雷雨、強風、雪、蛍。得なことと損なことは、昼の予報に書いてある。
 - 五夜ごとに、山の主が下りてくる。ヌシ、大口、群体。
 - 力尽きると「火種」が残る。火種で次の生存者を迎え、力を継げる。
+- 「山の日誌」に書き込むたびに（実績）、火種がもらえる。
 
 何夜まで生き延びられるか。
 
@@ -38,7 +39,7 @@ npm run build    # 型チェックとビルド
 npm run deploy   # Cloudflare Workers へ公開
 ```
 
-- `node tools/shot.mjs [title night fight boss results slot cards day over camp legacy zoo towers weather]` 画面を撮って `screenshots/` に保存する（`BOSS=ooguchi` でボスの種類、`ALL_BP=1` で設計図を全部、`TOWER_VIEW=520` で施設を近くから、`WEATHER=storm` で天候を決める）
+- `node tools/shot.mjs [title night fight boss results slot cards day over camp legacy zoo towers weather]` 画面を撮って `screenshots/` に保存する（`BOSS=ooguchi` でボスの種類、`ALL_BP=1` で設計図を全部、`TOWER_VIEW=520` で施設を近くから、`WEATHER=storm` で天候を決める。`journal` は日誌、`feat` は書き込みの知らせ）
 - `node tools/sim.mjs [夜の数] [回数]` 自動操縦で夜を早回しし、難しさの推移を見る（`node tools/sim.mjs boss 10` でボス戦だけ）
 
 TypeScript と Canvas 2D だけで作っている（ゲームエンジンなし）。
