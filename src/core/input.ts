@@ -98,6 +98,12 @@ export class Input {
   nav = { up: false, down: false, left: false, right: false };
   private navDir: NavDir | null = null;
   private navNext = 0;
+  /** 画面が切り替わったあと、スティックと十字キーを一度離すまでメニューを動かさない */
+  private navHold = false;
+  /** ホイールのひと続き（トラックパッドの慣性を含む）。ひと続きで一回だけ持ち替える */
+  private wheelBurstEnd = 0;
+  private wheelUsed = false;
+  private wheelAcc = 0;
   private pad: Gamepad | null = null;
   private rumbleUntil = 0;
   private rumbleStrong = 0;
@@ -110,8 +116,10 @@ export class Input {
   attach(el: HTMLElement): void {
     this.el = el;
     window.addEventListener('keydown', (e) => {
-      if (PREVENT.has(e.code) && !(e.target instanceof HTMLInputElement)) e.preventDefault();
-      if (!this.keys.has(e.code)) this.pressedKeys.add(e.code);
+      // Tab はつまみの上でも止める（フォーカスがブラウザの枠へ抜けて、Esc が届かなくなるため）
+      if ((PREVENT.has(e.code) && !(e.target instanceof HTMLInputElement)) || e.code === 'Tab') e.preventDefault();
+      // 押しっぱなしのくり返しは、押した瞬間に数えない（一時停止の直後に Esc が効き直さないように）
+      if (!e.repeat && !this.keys.has(e.code)) this.pressedKeys.add(e.code);
       this.keys.add(e.code);
       this.lastDevice = 'kbm';
     });
@@ -124,40 +132,98 @@ export class Input {
       if (document.hidden) this.clear();
     });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+    // マウスのボタンは、イベントごとに「今押されているボタン（buttons）」から読み直す。
+    // 別のボタンを押したまま押した・離したボタンは pointerdown / pointerup ではなく pointermove で届くため
     window.addEventListener('pointermove', (e) => {
       const r = el.getBoundingClientRect();
       this.mouseX = e.clientX - r.left;
       this.mouseY = e.clientY - r.top;
       this.mouseInside = true;
       if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) this.lastDevice = 'kbm';
+      // 新しく押したことにするのは、キャンバスの上で別のボタンを押している最中だけ
+      // （画面のボタンの上で押してから地面へ引きずってきたものは、地面のクリックにしない）
+      this.syncButtons(e.buttons, e.target === el && (this.mouseDown[0] || this.mouseDown[1] || this.mouseDown[2]));
     });
     el.addEventListener('pointerdown', (e) => {
-      if (e.button > 2) return;
-      this.mouseDown[e.button] = true;
-      this.mousePressed[e.button] = true;
+      this.syncButtons(e.buttons, true);
+      // buttons を持たない環境の念のため
+      if (e.button >= 0 && e.button <= 2 && !this.mouseDown[e.button]) this.setButton(e.button, true);
       this.lastDevice = 'kbm';
     });
     window.addEventListener('pointerup', (e) => {
-      if (e.button > 2) return;
-      this.mouseDown[e.button] = false;
-      this.mouseReleased[e.button] = true;
+      this.syncButtons(e.buttons, false);
+      if (e.button >= 0 && e.button <= 2 && this.mouseDown[e.button]) this.setButton(e.button, false);
+    });
+    window.addEventListener('pointercancel', () => {
+      for (let b = 0; b < 3; b++) if (this.mouseDown[b]) this.setButton(b, false);
     });
     el.addEventListener(
       'wheel',
       (e) => {
         e.preventDefault();
-        this.wheel += Math.sign(e.deltaY);
+        this.onWheel(e);
       },
       { passive: false },
     );
   }
 
+  /** buttons のビット（1:左 2:右 4:中）を、0:左 1:中 2:右 の並びに直して反映する。押した瞬間はキャンバスの上だけで数える */
+  private syncButtons(buttons: number, allowPress: boolean): void {
+    const masks = [1, 4, 2];
+    for (let b = 0; b < 3; b++) {
+      const down = (buttons & masks[b]) !== 0;
+      if (down && !this.mouseDown[b] && allowPress) this.setButton(b, true);
+      else if (!down && this.mouseDown[b]) this.setButton(b, false);
+    }
+  }
+
+  private setButton(b: number, down: boolean): void {
+    this.mouseDown[b] = down;
+    if (down) this.mousePressed[b] = true;
+    else this.mouseReleased[b] = true;
+  }
+
+  /**
+   * ホイール。トラックパッドのひと払いは、慣性の分まで含めて細かいイベントが何十も届くので、
+   * 間が 0.15 秒あくまでをひと続きとみなし、ひと続きで一回だけ持ち替える（マウスのホイールは一目盛りごと）
+   */
+  private onWheel(e: WheelEvent): void {
+    const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 600 : 1;
+    const dy = e.deltaY * unit;
+    if (Math.abs(dy) < 0.5) return;
+    const now = performance.now();
+    if (now > this.wheelBurstEnd) {
+      this.wheelUsed = false;
+      this.wheelAcc = 0;
+    }
+    this.wheelBurstEnd = now + 150;
+    this.wheelAcc += dy;
+    if (!this.wheelUsed && Math.abs(this.wheelAcc) >= 4) {
+      this.wheelUsed = true;
+      this.wheel += Math.sign(this.wheelAcc);
+    }
+  }
+
+  /** ウィンドウを離れたときや一時停止のとき: 押している状態と、押した瞬間の記録をすべて消す */
   clear(): void {
     this.keys.clear();
     this.mouseDown[0] = this.mouseDown[1] = this.mouseDown[2] = false;
     // パッドのボタンは押したままの状態を残す（消すと、押しっぱなしのボタンが「押した瞬間」に化ける）
-    this.padPressed = [];
+    this.consume();
     this.padReleased = [];
+  }
+
+  /**
+   * このステップで「押した瞬間」をもう使わせない。画面が切り替わったときに呼ぶ
+   * （同じ押下が次の画面にも届いて、二度押したことにならないように）
+   */
+  consume(): void {
+    this.pressedKeys.clear();
+    this.mousePressed[0] = this.mousePressed[1] = this.mousePressed[2] = false;
+    this.padPressed = [];
+    this.nav.up = this.nav.down = this.nav.left = this.nav.right = false;
+    this.wheel = 0;
+    this.navHold = true;
   }
 
   /** 毎フレームの最初に呼ぶ（ゲームパッドの読み取り） */
@@ -174,6 +240,9 @@ export class Input {
     if (!pad) {
       this.padMoveX = this.padMoveY = this.padAimX = this.padAimY = 0;
       this.navDir = null;
+      // 押したまま接続が切れたボタンは、離したことにする（撃ちっぱなし・長押しの残りを防ぐ）
+      for (let i = 0; i < this.padButtons.length; i++) if (this.padButtons[i]) this.padReleased[i] = true;
+      this.padButtons = [];
       return;
     }
     const dz = (v: number): number => (Math.abs(v) < 0.18 ? 0 : v);
@@ -204,6 +273,12 @@ export class Input {
     else if (this.padButtons[15]) dir = 'right';
     else if (Math.hypot(sx, sy) > 0.6) dir = Math.abs(sx) > Math.abs(sy) ? (sx > 0 ? 'right' : 'left') : sy > 0 ? 'down' : 'up';
     const now = performance.now();
+    // 画面が切り替わる前から倒していた分は、一度戻すまで使わない（歩きながら一時停止すると、選択が勝手に動くため）
+    if (this.navHold) {
+      if (dir === null) this.navHold = false;
+      this.navDir = dir;
+      return;
+    }
     if (dir !== this.navDir) {
       this.navDir = dir;
       if (dir) {

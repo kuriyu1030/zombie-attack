@@ -82,7 +82,7 @@ export const CARDS: CardDef[] = [
   { id: 'l_barrage', rarity: 'legend', name: '弾幕', lines: ['すべての武器の弾数 +1'], mods: [m('extraPellets', 1)], max: 2 },
 
   // ---- 呪い ----
-  { id: 'x_lure', rarity: 'curse', name: '血の誘い', lines: ['敵の数 +30%', '金運 +45%'], mods: [m('enemyCount', 0, 0.3), m('coinGain', 0, 0.45)], note: '寄ってくるのは、奴らだけじゃない。' },
+  { id: 'x_lure', rarity: 'curse', name: '血の誘い', lines: ['敵の数 +30%', '金運 +45%'], mods: [m('enemyCount', 0, 0.3), m('coinGain', 0, 0.45)], note: '寄ってくるのは、奴らだけじゃない。', max: 1 },
   { id: 'x_glass', rarity: 'curse', name: 'ガラスの大砲', lines: ['最大HP -40%', '攻撃 +45%'], mods: [m('maxHp', 0, -0.4), m('damage', 0, 0.45)], max: 1 },
   { id: 'x_back', rarity: 'curse', name: '背水', lines: ['篝火の最大火力 -30', '施設の攻撃 +40%'], mods: [m('fireMax', -30), m('structDmg', 0, 0.4)], max: 1 },
   { id: 'x_dark', rarity: 'curse', name: '闇夜', lines: ['視界が狭くなる', '会心率 +12%'], mods: [m('vision', 0, -0.35), m('crit', 0.12)], max: 1 },

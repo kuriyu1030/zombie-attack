@@ -59,8 +59,8 @@ export const FEATS: Feat[] = [
   { id: 'sky10', title: '天の味方', cond: 'ひと晩に、雷が10体を倒す', reward: 8, check: (c) => dawn(c) && c.w!.log.skyKills >= 10 },
   { id: 'burn30', title: '野火', cond: '強風の夜に、燃えた奴を30体倒す', reward: 8, check: (c) => dawn(c) && c.w!.weather === 'wind' && c.w!.log.burnKills >= 30 },
   // 守り
-  { id: 'nohurt', title: '無傷', cond: '第五夜より後、傷を負わずに夜を越える', reward: 10, check: (c) => dawn(c) && c.w!.night >= 5 && c.w!.log.hurt <= 0 && c.w!.log.downs === 0 },
-  { id: 'firesafe', title: '火を守りきる', cond: '第五夜より後、篝火を削られずに夜を越える', reward: 10, check: (c) => dawn(c) && c.w!.night >= 5 && c.w!.log.fireDamage <= 0 },
+  { id: 'nohurt', title: '無傷', cond: '第五夜からあとに、傷を負わずに夜を越える', reward: 10, check: (c) => dawn(c) && c.w!.night >= 5 && c.w!.log.hurt <= 0 && c.w!.log.downs === 0 },
+  { id: 'firesafe', title: '火を守りきる', cond: '第五夜からあとに、篝火を削られずに夜を越える', reward: 10, check: (c) => dawn(c) && c.w!.night >= 5 && c.w!.log.fireDamage <= 0 },
   { id: 'build30', title: '普請', cond: '一度の挑戦で施設を30基建てる', reward: 8, check: (c) => (c.w?.run.structuresBuilt ?? 0) >= 30 },
   {
     id: 'allstruct',
@@ -70,7 +70,7 @@ export const FEATS: Feat[] = [
     check: (c) => !!c.w && new Set(c.w.structs.filter((s) => !s.dead).map((s) => s.type)).size >= STRUCT_ORDER.length,
   },
   // 蓄え
-  { id: 'rich', title: '蓄え', cond: '所持金が5,000を超える', reward: 8, check: (c) => (c.w?.money ?? 0) >= 5000 },
+  { id: 'rich', title: '蓄え', cond: '所持金が5,000に届く', reward: 8, check: (c) => (c.w?.money ?? 0) >= 5000 },
   { id: 'awaken', title: '覚醒', cond: '武器を一つ覚醒させる', reward: 5, check: (c) => !!c.w && c.w.weapons.some((x) => x.level >= 5) },
   { id: 'arsenal', title: '武器庫', cond: '七つの武器をすべて持つ', reward: 10, check: (c) => (c.w?.weapons.length ?? 0) >= 7 },
   { id: 'jackpot', title: '大当たり', cond: '籤で大当たりを引く', reward: 5, check: (c) => (c.w?.run.jackpots ?? 0) > 0 },
@@ -78,7 +78,7 @@ export const FEATS: Feat[] = [
   // 山
   { id: 'weathers', title: '山の天気', cond: 'すべての天候の夜を越える', reward: 15, check: (c) => ALL_WEATHERS.every((x) => (c.meta.weathers ?? []).includes(x)) },
   { id: 'crew', title: '顔ぶれ', cond: '生存者を全員迎える', reward: 20, check: (c) => SURVIVORS.every((s) => hasSurvivor(c.meta, s.id)) },
-  { id: 'hard10', title: 'きびしい山', cond: 'きびしいで第十夜を越える', reward: 20, check: (c) => !!c.w && c.w.difficulty >= 1 && cleared(c) >= 10 },
+  { id: 'hard10', title: 'きびしい山', cond: 'きびしいか地獄で第十夜を越える', reward: 20, check: (c) => !!c.w && c.w.difficulty >= 1 && cleared(c) >= 10 },
   { id: 'hell10', title: '地獄の十日', cond: '地獄で第十夜を越える', reward: 40, check: (c) => !!c.w && c.w.difficulty >= 2 && cleared(c) >= 10 },
 ];
 

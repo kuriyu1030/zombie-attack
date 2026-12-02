@@ -39,25 +39,57 @@ export function btn(label: string | Node, onClick: () => void, cls = ''): HTMLEl
   return el;
 }
 
-/** 上下キーで選べる縦のメニュー */
+/** 上下キー（横並びなら左右も）で選べるメニュー */
 class MenuNav {
   idx = 0;
-  constructor(private items: () => HTMLElement[]) {}
+  private born = performance.now();
+  /**
+   * @param armMs 開いてから決定を受け付けるまでの時間。前の画面で押したキーや連打が、
+   *              見えていない項目を押してしまわないように
+   */
+  constructor(
+    private items: () => HTMLElement[],
+    private opts: { armMs?: number; horizontal?: boolean } = {},
+  ) {
+    // マウスを乗せた項目を、キーで選んでいる項目にもする（二か所が光って、Enter で別のほうが押されないように）
+    for (const el of items()) {
+      el.addEventListener('pointerenter', () => {
+        const list = this.visible();
+        const i = list.indexOf(el);
+        if (i < 0) return;
+        this.idx = i;
+        list.forEach((e, k) => e.classList.toggle('focus', k === i));
+      });
+    }
+  }
+
+  private visible(): HTMLElement[] {
+    return this.items().filter((e) => !e.classList.contains('disabled') && !e.classList.contains('hide'));
+  }
+
+  /** 同じ画面の中で選ぶものが入れ替わったとき: 選ぶ位置を戻し、決定を受け付けるまでの間を取り直す */
+  reset(idx = 0): void {
+    this.idx = idx;
+    this.born = performance.now();
+  }
+
   update(): void {
-    const list = this.items().filter((e) => !e.classList.contains('disabled') && !e.classList.contains('hide'));
+    const list = this.visible();
     if (list.length === 0) return;
+    const hz = !!this.opts.horizontal;
     let moved = false;
-    if (input.keyPressed('ArrowDown') || input.keyPressed('KeyS') || input.nav.down) {
+    if (input.keyPressed('ArrowDown') || input.keyPressed('KeyS') || input.nav.down || (hz && (input.keyPressed('ArrowRight') || input.keyPressed('KeyD') || input.nav.right))) {
       this.idx = (this.idx + 1) % list.length;
       moved = true;
     }
-    if (input.keyPressed('ArrowUp') || input.keyPressed('KeyW') || input.nav.up) {
+    if (input.keyPressed('ArrowUp') || input.keyPressed('KeyW') || input.nav.up || (hz && (input.keyPressed('ArrowLeft') || input.keyPressed('KeyA') || input.nav.left))) {
       this.idx = (this.idx - 1 + list.length) % list.length;
       moved = true;
     }
     if (this.idx >= list.length) this.idx = 0;
     if (moved) ui('uiMove', 0.3);
     list.forEach((e, i) => e.classList.toggle('focus', i === this.idx));
+    if (performance.now() - this.born < (this.opts.armMs ?? 200)) return;
     if (input.keyPressed('Enter') || input.keyPressed('NumpadEnter') || input.keyPressed('Space') || input.padTap(0)) list[this.idx].click();
   }
 }
@@ -71,6 +103,11 @@ export class TitleScreen implements Screen {
   padSelf = true;
   private nav: MenuNav;
   private menu: HTMLElement;
+  /** 続きがあるときの「はじめから」の確かめ */
+  private ask: HTMLElement | null = null;
+  private askNav: MenuNav | null = null;
+  /** 確かめを開いた時刻（「はじめから」のダブルクリックで、そのまま決まってしまわないように） */
+  private askAt = 0;
   /** 音が鳴るまで出しておく一言 */
   private cue: HTMLElement;
 
@@ -88,7 +125,24 @@ export class TitleScreen implements Screen {
       items.push(el);
     };
     if (hasSave) add('つづきから', `第${kanji(hasSave.night)}夜の前から`, cb.resume, 'primary');
-    add('はじめから', meta.records.runs === 0 ? '' : '', cb.start, hasSave ? '' : 'primary');
+    // 続きがあるときは、すぐには始めず「続きが消える」ことを確かめる（消えるのは、野営地から夜へ出たとき）
+    add('はじめから', '', hasSave ? () => this.openAsk() : cb.start, hasSave ? '' : 'primary');
+    if (hasSave) {
+      const no = btn('やめる', () => this.closeAsk(), 'menu-item primary');
+      const yes = btn('はじめから', () => {
+        if (performance.now() - this.askAt < 450) return;
+        ui('uiSelect', 0.7);
+        cb.start();
+      }, 'menu-item');
+      this.ask = h(
+        'div',
+        { class: 'title-ask hide' },
+        h('div', { class: 'ask-text' }, '続きの', h('b', { text: `第${kanji(hasSave.night)}夜` }), 'は、夜へ出ると消える。'),
+        h('div', { class: 'ask-sub', text: '新しく火をおこす？' }),
+        h('div', { class: 'ask-menu' }, no, yes),
+      );
+      this.askNav = new MenuNav(() => [no, yes], { horizontal: true });
+    }
     if (meta.records.runs > 0) add('火種の継承', `火種 ${yen(meta.hidane)}`, cb.legacy);
     add('記録', '', cb.records);
     if (meta.records.runs > 0 || meta.achievements.length > 0) add('山の日誌', `${meta.achievements.filter((id) => FEAT_BY_ID.has(id)).length} ／ ${FEATS.length}`, cb.journal);
@@ -107,7 +161,7 @@ export class TitleScreen implements Screen {
         h('h1', { class: 'title-main', text: 'カガリビ' }),
         h('div', { class: 'title-sub', text: '火を絶やすな。' }),
       ),
-      h('div', { class: 'title-left' }, this.menu, best > 0 ? h('div', { class: 'title-best' }, '最高 ', h('b', { text: `第${kanji(best)}夜` })) : null),
+      h('div', { class: 'title-left' }, this.menu, this.ask, best > 0 ? h('div', { class: 'title-best' }, '最高 ', h('b', { text: `第${kanji(best)}夜` })) : null),
       this.cue,
       h(
         'div',
@@ -134,8 +188,29 @@ export class TitleScreen implements Screen {
     );
   }
 
+  private openAsk(): void {
+    if (!this.ask || !this.askNav) return;
+    this.menu.classList.add('hide');
+    this.ask.classList.remove('hide');
+    this.askNav.reset(0);
+    this.askAt = performance.now();
+    input.consume();
+  }
+
+  private closeAsk(): void {
+    if (!this.ask) return;
+    ui('uiBack', 0.5);
+    this.ask.classList.add('hide');
+    this.menu.classList.remove('hide');
+    this.nav.reset(this.nav.idx);
+    input.consume();
+  }
+
   update(): void {
-    this.nav.update();
+    if (this.ask && !this.ask.classList.contains('hide')) {
+      if (input.keyPressed('Escape') || input.keyPressed('Backspace') || input.padTap(1)) this.closeAsk();
+      else this.askNav?.update();
+    } else this.nav.update();
     this.cue.classList.toggle('on', !audio.running);
   }
 }
@@ -157,12 +232,16 @@ export class ResultsScreen implements Screen {
   private moneyTo: number;
   private moneyT = 0;
   private next: HTMLElement;
+  /** 数え終わった時刻（this.t）。そのあと少しの間は、空いたところを押しても進めない（連打で読み飛ばさないように） */
+  private doneAt = -1;
 
   constructor(
     w: World,
     rewards: Reward[],
     moneyBefore: number,
     private onNext: () => void,
+    /** 夜が明けた時点の篝火の残り（0..1。夜明けの回復を足す前） */
+    fireRatio = w.fireRatio(),
   ) {
     const log = w.log;
     const stat = (label: string, v: number, fmt: (v: number) => string = (x) => yen(x), plus = false): HTMLElement => {
@@ -175,7 +254,7 @@ export class ResultsScreen implements Screen {
     this.moneyTo = w.money;
     this.moneyEl = h('span', { class: 'ledger-total-num', text: yen(moneyBefore) });
     this.next = btn('次へ', () => this.finish(), 'next-btn hide');
-    const fireLeft = Math.round(w.fireRatio() * 100);
+    const fireLeft = Math.round(fireRatio * 100);
     this.el = h(
       'div',
       { class: 'screen results-screen' },
@@ -200,7 +279,11 @@ export class ResultsScreen implements Screen {
       r.el.classList.add('pending');
       r.num.textContent = r.fmt(0);
     }
-    this.el.addEventListener('pointerdown', () => this.skip());
+    // 押すと早送り。数え終わったあとは、画面のどこを押しても次へ（「次へ」が画面の外にあっても進めるように）
+    this.el.addEventListener('pointerdown', () => {
+      if (!this.done) this.skip();
+      else if (this.t - this.doneAt > 0.5) this.finish();
+    });
   }
 
   private skip(): void {
@@ -213,14 +296,20 @@ export class ResultsScreen implements Screen {
     this.moneyT = 1;
     setText(this.moneyEl, yen(this.moneyTo));
     this.done = true;
+    this.doneAt = this.t;
     this.next.classList.remove('hide');
   }
+
+  private finished = false;
 
   private finish(): void {
     if (!this.done) {
       this.skip();
       return;
     }
+    // 「次へ」の押下と、画面のどこかを押した扱いが重なっても、一度だけ進む
+    if (this.finished) return;
+    this.finished = true;
     ui('uiSelect', 0.7);
     this.onNext();
   }
@@ -254,6 +343,7 @@ export class ResultsScreen implements Screen {
     setText(this.moneyEl, yen(Math.round(this.moneyFrom + (this.moneyTo - this.moneyFrom) * easeOutCubic(this.moneyT))));
     if (this.moneyT >= 1) {
       this.done = true;
+      this.doneAt = this.t;
       this.next.classList.remove('hide');
       ui('coinBig', 0.5);
     }
@@ -370,11 +460,8 @@ export class SlotScreen implements Screen {
     for (let i = 0; i < 3; i++) this.reels.push(new Reel(i));
     this.resultEl = h('div', { class: 'slot-result' });
     this.kindEl = h('div', { class: 'slot-kind' });
-    this.btnStop = btn(h('span', null, '止める', h('kbd', { text: 'Space' })), () => this.stopNext(), 'slot-stop');
-    this.btnAuto = btn('おまかせ', () => {
-      this.auto = true;
-      this.btnAuto.classList.add('disabled');
-    }, 'slot-auto');
+    this.btnStop = btn(h('span', null, '止める', h('kbd', { class: 'kb-only', text: 'Space' }), h('kbd', { class: 'pad-only', text: 'A' })), () => this.stopNext(), 'slot-stop');
+    this.btnAuto = btn(h('span', null, 'おまかせ', h('kbd', { class: 'kb-only', text: 'A' }), h('kbd', { class: 'pad-only', text: 'X' })), () => this.setAuto(), 'slot-auto');
     this.btnNext = btn('次へ', () => this.finish(), 'next-btn hide');
     this.machine = h('div', { class: 'slot-machine' }, h('div', { class: 'slot-reels' }, ...this.reels.map((r) => r.el)), this.kindEl);
     this.el = h(
@@ -394,6 +481,13 @@ export class SlotScreen implements Screen {
       this.btnAuto.classList.add('disabled');
     }
     for (const r of this.reels) r.apply();
+  }
+
+  private setAuto(): void {
+    if (this.auto || this.outcome) return;
+    this.auto = true;
+    this.btnAuto.classList.add('disabled');
+    ui('uiSelect', 0.5);
   }
 
   private stopNext(): void {
@@ -426,11 +520,13 @@ export class SlotScreen implements Screen {
         this.nextIn -= dt;
         if (this.nextIn <= 0) this.btnNext.classList.remove('hide');
       }
-      if (input.wasPressed('confirm') || input.keyPressed('Enter')) this.finish();
+      // 「次へ」が出るまでは決定で終わらない（止めるための連打で、結果を見ずに進まないように）
+      if (this.nextIn <= 0 && (input.wasPressed('confirm') || input.keyPressed('Enter'))) this.finish();
       for (const r of this.reels) r.update(dt);
       return;
     }
     if (input.wasPressed('confirm') || input.keyPressed('Enter')) this.stopNext();
+    if (input.keyPressed('KeyA') || input.padTap(2)) this.setAuto();
     if (this.auto) {
       this.autoT += dt;
       if (this.autoT > 0.5) {
@@ -490,7 +586,7 @@ export class SlotScreen implements Screen {
     });
     this.btnStop.classList.add('hide');
     this.btnAuto.classList.add('hide');
-    this.nextIn = 0.35;
+    this.nextIn = 0.5;
   }
 }
 
@@ -772,10 +868,9 @@ export class GameOverScreen implements Screen {
   constructor(info: GameOverInfo, cb: { retry: () => void; title: () => void }) {
     const row = (label: string, value: string, best: boolean): HTMLElement =>
       h('div', { class: 'over-row' + (best ? ' best' : '') }, h('span', { class: 'over-label', text: label }), h('span', { class: 'over-val', text: value }), best ? h('span', { class: 'over-best', text: '更新' }) : null);
-    const min = Math.floor(info.playTime / 60);
-    const sec = Math.floor(info.playTime % 60);
     const items = [btn('もう一度', cb.retry, 'menu-item primary'), btn('タイトルへ', cb.title, 'menu-item')];
-    this.nav = new MenuNav(() => items);
+    // ボタンが見えてくる（1.4秒後から）までは決定を受けない。横並びなので左右でも動かせる
+    this.nav = new MenuNav(() => items, { armMs: 1700, horizontal: true });
     this.el = h(
       'div',
       { class: 'screen over-screen' },
@@ -789,12 +884,122 @@ export class GameOverScreen implements Screen {
         row('最大コンボ', yen(info.maxCombo), info.newBest.combo && info.maxCombo >= 5),
         row('稼いだコイン', yen(info.coins), false),
         row('倒したヌシ', `${info.bosses}`, false),
-        row('遊んだ時間', `${min}分${String(sec).padStart(2, '0')}秒`, false),
+        row('遊んだ時間', playTimeText(info.playTime), false),
       ),
       info.hidane > 0
         ? h('div', { class: 'over-hidane' }, h('span', { class: 'hidane' }, h('i', { class: 'hidane-ico' }), h('b', { text: `+${yen(info.hidane)}` })), h('small', { text: `火種が残った（手元 ${yen(info.hidaneTotal)}）` }))
         : null,
       h('div', { class: 'over-menu' }, ...items),
+    );
+  }
+
+  update(): void {
+    this.nav.update();
+  }
+}
+
+/** 遊んだ時間の書き方（一時間を超えたら時間で） */
+const playTimeText = (t: number): string => {
+  const hrs = Math.floor(t / 3600);
+  const min = Math.floor((t % 3600) / 60);
+  const sec = Math.floor(t % 60);
+  return hrs > 0 ? `${hrs}時間${min}分` : `${min}分${String(sec).padStart(2, '0')}秒`;
+};
+
+// =====================================================================
+// 節目（ふつうの第十夜・きびしいの第十五夜を初めて越えた朝）
+// =====================================================================
+
+export class MilestoneScreen implements Screen {
+  el: HTMLElement;
+  padSelf = true;
+  private nav: MenuNav;
+
+  /**
+   * @param opens 開いた難しさの名前
+   * @param wasOpen その難しさは前から選べた（前の決まりで開いていた）
+   */
+  constructor(night: number, lastNight: number, opens: string, wasOpen: boolean, onNext: () => void) {
+    const next = btn('つづける', onNext, 'menu-item primary');
+    this.nav = new MenuNav(() => [next], { armMs: 1900 });
+    const half = night * 2 === lastNight;
+    this.el = h(
+      'div',
+      { class: 'screen ms-screen' },
+      // 夜明けの風に揺れる短冊。右に夜の名、左に一行、下に朱の印
+      h(
+        'div',
+        { class: 'ms-strip' },
+        h(
+          'div',
+          { class: 'ms-cols' },
+          h('div', { class: 'ms-night', text: `第${kanji(night)}夜` }),
+          h('div', { class: 'ms-line', text: half ? `${kanji(lastNight)}夜のうち、半ばを越えた。` : `${kanji(lastNight)}夜のうち、${kanji(night)}を越えた。` }),
+        ),
+        h('div', { class: 'ms-seal', text: '越' }),
+      ),
+      h(
+        'div',
+        { class: 'ms-open' },
+        wasOpen ? h('span', null, '次は「', h('b', { text: opens }), '」で。') : h('span', null, '難しさ「', h('b', { text: opens }), '」を選べるようになった。'),
+      ),
+      h('div', { class: 'ms-menu' }, next),
+    );
+  }
+
+  update(): void {
+    this.nav.update();
+  }
+}
+
+// =====================================================================
+// 踏破（ふつう・きびしいで、最後の夜を越えた朝）
+// =====================================================================
+
+export interface ClearInfo extends GameOverInfo {
+  difficulty: string;
+  hard: boolean;
+  /** 火種のうち、踏破の分 */
+  bonus: number;
+}
+
+export class ClearScreen implements Screen {
+  el: HTMLElement;
+  padSelf = true;
+  private nav: MenuNav;
+
+  constructor(info: ClearInfo, cb: { retry: () => void; title: () => void }) {
+    const row = (label: string, value: string, best: boolean): HTMLElement =>
+      h('div', { class: 'over-row' + (best ? ' best' : '') }, h('span', { class: 'over-label', text: label }), h('span', { class: 'over-val', text: value }), best ? h('span', { class: 'over-best', text: '更新' }) : null);
+    const items = [btn('もう一度', cb.retry, 'menu-item primary'), btn('タイトルへ', cb.title, 'menu-item')];
+    // 朝の光と文が出そろう（3秒ほど）までは、決定を受けない
+    this.nav = new MenuNav(() => items, { armMs: 3200, horizontal: true });
+    this.el = h(
+      'div',
+      { class: 'screen clear-screen' },
+      h('div', { class: 'clear-sun' }),
+      h('div', { class: 'clear-tag', text: info.difficulty }),
+      h('div', { class: 'clear-title', text: info.hard ? '荒れた三十夜を越えた。' : '三十夜を越えた。' }),
+      h('div', { class: 'clear-sub', text: '麓にも、煙が一筋上がっている。' }),
+      h(
+        'div',
+        { class: 'clear-paper' },
+        h('div', { class: 'clear-head', text: `${kanji(info.night)}夜の記` }),
+        h('div', { class: 'clear-stamp', text: '踏破' }),
+        row('越えた夜', `${kanji(info.night)}夜`, false),
+        row('倒した数', yen(info.kills), info.newBest.kills && info.kills > 0),
+        row('最大コンボ', yen(info.maxCombo), info.newBest.combo && info.maxCombo >= 5),
+        row('稼いだコイン', yen(info.coins), false),
+        row('倒したヌシ', `${info.bosses}`, false),
+        row('遊んだ時間', playTimeText(info.playTime), false),
+      ),
+      h(
+        'div',
+        { class: 'over-hidane clear-hidane' },
+        h('span', { class: 'hidane' }, h('i', { class: 'hidane-ico' }), h('b', { text: `+${yen(info.hidane)}` })),
+        h('small', { text: `踏破の分 ${yen(info.bonus)} を含む（手元 ${yen(info.hidaneTotal)}）` }),
+      ),
+      h('div', { class: 'over-menu clear-menu' }, ...items),
     );
   }
 
@@ -819,7 +1024,7 @@ export class RecordsScreen implements Screen {
         { class: 'settings-box' },
         h('div', { class: 'settings-title', text: '記録' }),
         row('最も長く生きた夜', r.bestNight ? `第${kanji(r.bestNight)}夜` : '—'),
-        row('一度に倒した最多', yen(r.bestKills)),
+        row('一度の挑戦で倒した最多', yen(r.bestKills)),
         row('最大コンボ', yen(r.bestCombo)),
         row('倒した数の合計', yen(r.totalKills)),
         row('越えた夜の合計', yen(r.totalNights)),
@@ -827,17 +1032,34 @@ export class RecordsScreen implements Screen {
         row('仕留めた金ピカ', yen(r.golden)),
         row('籤の大当たり', yen(r.jackpots)),
         row('挑んだ回数', yen(r.runs)),
+        row('三十夜を越えた', r.clearNormal + r.clearHard > 0 ? `ふつう ${r.clearNormal} ／ きびしい ${r.clearHard}` : '—'),
         row('遊んだ時間', `${hours}時間${mins}分`),
         h('div', { class: 'settings-foot' }, btn('もどる', onClose, 'menu-item primary')),
       ),
     );
   }
 
-  update(): void {
+  update(dt = 1 / 60): void {
     if (input.keyPressed('Escape') || input.keyPressed('Backspace') || input.keyPressed('Enter')) {
       (this.el.querySelector('.settings-foot .btn') as HTMLElement | null)?.click();
+      return;
     }
+    scrollByInput(this.el.querySelector('.settings-box') as HTMLElement | null, dt);
   }
+}
+
+/** 縦に長い一覧を、キー（上下・PageUp/Down）とパッド（スティック・十字キー）で送る。マウスのホイールはブラウザに任せる */
+export function scrollByInput(el: HTMLElement | null, dt: number): void {
+  if (!el || el.scrollHeight <= el.clientHeight + 1) return;
+  let v = 0;
+  if (input.keys.has('ArrowDown') || input.keys.has('KeyS')) v += 1;
+  if (input.keys.has('ArrowUp') || input.keys.has('KeyW')) v -= 1;
+  if (input.padHeld(13)) v += 1;
+  if (input.padHeld(12)) v -= 1;
+  v += input.padMoveY + input.padAimY;
+  if (Math.abs(v) > 0.05) el.scrollTop += Math.max(-1.5, Math.min(1.5, v)) * 620 * dt;
+  if (input.keyPressed('PageDown')) el.scrollTop += el.clientHeight * 0.85;
+  if (input.keyPressed('PageUp')) el.scrollTop -= el.clientHeight * 0.85;
 }
 
 export { CARD_BY_ID };

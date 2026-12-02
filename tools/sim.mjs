@@ -93,7 +93,8 @@ function pageAdvance() {
     const m = g.mode;
     if (m === 'night' || m === 'gameover') break;
     if (guard % 20 === 0) {
-      if (m === 'results') q('.next-btn')?.click();
+      if (m === 'milestone') q('.ms-menu .btn')?.click();
+      else if (m === 'results') q('.next-btn')?.click();
       else if (m === 'slot') {
         const stop = q('.slot-stop');
         if (stop && !stop.classList.contains('hide') && !stop.classList.contains('disabled')) stop.click();
@@ -171,11 +172,12 @@ async function main() {
         const r = await page.evaluate(pageRunNight, 60 * 600);
         reached = r.night;
         console.log(
-          `第${r.night}夜（${r.weather}）: ${r.mode === 'gameover' || r.mode === 'fall' ? '× 篝火が消えた' : '○ 突破'}  実時間${(r.ms / 1000).toFixed(1)}s / 夜${r.simSec.toFixed(0)}s  最多${r.peak}体  篝火最低${r.minFire}/${r.fireMax}  体力最低${r.minHp}  倒${r.kills} 連${r.combo} 倒れ${r.downs}  所持${r.money}  [${r.weapons}] 施設${r.structs}`,
+          `第${r.night}夜（${r.weather}）: ${r.mode === 'gameover' || r.mode === 'fall' ? '× 篝火が消えた' : r.mode === 'clear' ? '◎ 踏破' : r.mode === 'milestone' ? '○ 突破（節目）' : '○ 突破'}  実時間${(r.ms / 1000).toFixed(1)}s / 夜${r.simSec.toFixed(0)}s  最多${r.peak}体  篝火最低${r.minFire}/${r.fireMax}  体力最低${r.minHp}  倒${r.kills} 連${r.combo} 倒れ${r.downs}  所持${r.money}  [${r.weapons}] 施設${r.structs}`,
         );
         if (r.fireBy) console.log('   篝火を削ったもの: ' + r.fireBy);
         for (const t of r.trace.slice(0, 16)) console.log('   ' + t);
-        if (r.mode !== 'results') break;
+        // 帳簿か節目の短冊なら次の昼へ。踏破・倒れたら、この周回は終わり
+        if (r.mode !== 'results' && r.mode !== 'milestone') break;
         const a = await page.evaluate(pageAdvance);
         if (a.log.length) console.log('   昼: ' + a.log.join(' / '));
         if (a.mode !== 'night') {

@@ -91,7 +91,8 @@ export class AudioEngine {
       this.applyVolumes();
       this.prepare();
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    // Safari は電話や別のアプリの音で 'interrupted' になることがある。動いていなければ、押されたときに起こし直す
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
   }
 
   applyVolumes(): void {
@@ -117,7 +118,8 @@ export class AudioEngine {
           g.connect(off.destination);
           r.build(off, g, v);
           try {
-            out.push(await off.startRendering());
+            const buf = await off.startRendering();
+            out.push(r.seam ? seamLoop(buf, r.seam) : buf);
           } catch {
             /* 生成に失敗した音は鳴らさない */
           }
@@ -221,3 +223,27 @@ export class AudioEngine {
 }
 
 export const audio = new AudioEngine();
+
+/** 繰り返す音の終わりを始まりに重ねて、つなぎ目をなめらかにする（長さは seam 秒だけ短くなる） */
+function seamLoop(buf: AudioBuffer, seam: number): AudioBuffer {
+  const n = Math.min(Math.floor(buf.sampleRate * seam), buf.length >> 2);
+  if (n < 2) return buf;
+  const len = buf.length - n;
+  let out: AudioBuffer;
+  try {
+    out = new AudioBuffer({ length: len, sampleRate: buf.sampleRate, numberOfChannels: buf.numberOfChannels });
+  } catch {
+    return buf;
+  }
+  for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+    const d = buf.getChannelData(ch);
+    const o = out.getChannelData(ch);
+    o.set(d.subarray(0, len));
+    // 同じ量のまま入れ替わるように（雑音どうしなので、足した強さが一定になる重ね方）
+    for (let i = 0; i < n; i++) {
+      const u = (i / n) * Math.PI * 0.5;
+      o[i] = d[i] * Math.sin(u) + d[len + i] * Math.cos(u);
+    }
+  }
+  return out;
+}

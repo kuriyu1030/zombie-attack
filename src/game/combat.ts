@@ -88,13 +88,16 @@ export function fireWeapon(w: World): void {
     for (let i = 0; i < 2; i++) {
       const a = ang + fx.range(-prm.spread, prm.spread);
       const crit = fx.chance(st.crit * 0.5);
-      spawnBullet(w, mx, my, a, prm.speed * fx.range(0.8, 1.1), prm.range * fx.range(0.75, 1.0), prm.dmg * dm * (blue ? 2 : 1) * (crit ? st.critDmg : 1) * (isWet(w) ? 0.75 : 1), {
+      // 炎は減速しながら進むので、射程が伸びたぶん弾速も上げる（でないと射程の強化が届かない）
+      const reach = prm.range / def.range;
+      spawnBullet(w, mx, my, a, prm.speed * reach * fx.range(0.8, 1.1), prm.range * fx.range(0.75, 1.0), prm.dmg * dm * (blue ? 2 : 1) * (crit ? st.critDmg : 1) * (isWet(w) ? 0.75 : 1), {
         pierce: 99,
         knock: prm.knock,
         crit,
         kind: 1,
         weapon: ws.id,
-        burn: (def.burn ?? 8) * (blue ? 2 : 1) * dm,
+        // 雨では燃え続ける分も弱まる（予報の「炎の威力 -25%」）
+        burn: (def.burn ?? 8) * (blue ? 2 : 1) * dm * (isWet(w) ? 0.75 : 1),
         blue,
       });
     }
@@ -145,6 +148,9 @@ export function throwGrenade(w: World, tx: number, ty: number): void {
   w.juice.sound('throw', p.x, p.y, 0.8);
 }
 
+/** 弾の線のうち、壁に入ったかを調べる位置（0..1） */
+const WALL_SAMPLES = [0.25, 0.5, 0.75, 1];
+
 export function updateBullets(w: World, dt: number): void {
   const map = w.map;
   for (let i = w.bullets.length - 1; i >= 0; i--) {
@@ -160,16 +166,19 @@ export function updateBullets(w: World, dt: number): void {
       // 炎は減速して広がる
       b.vx *= Math.exp(-1.6 * dt);
       b.vy *= Math.exp(-1.6 * dt);
-      if (fx.chance(0.5)) {
-        w.juice.particles.spawn(b.blue ? PT.BLUEFIRE : PT.FIRE, b.x, b.y, b.vx * 0.3, b.vy * 0.3, fx.range(0.18, 0.32), fx.range(7, 12) + b.age * 30, { drag: 3 });
+      // 止まりかけた炎は消す（残りの射程が尽きないまま、その場で燃え続けて光が大きくなっていくのを防ぐ）
+      if (b.age > 1.8 || Math.hypot(b.vx, b.vy) < 70) b.dead = true;
+      else if (fx.chance(0.5)) {
+        w.juice.particles.spawn(b.blue ? PT.BLUEFIRE : PT.FIRE, b.x, b.y, b.vx * 0.3, b.vy * 0.3, fx.range(0.18, 0.32), fx.range(7, 12) + Math.min(b.age, 1.2) * 30, { drag: 3 });
       }
     }
-    // 地形
-    const mx = (b.px + b.x) * 0.5;
-    const my = (b.py + b.y) * 0.5;
-    if (map.stopsBulletAt(mx, my) || map.stopsBulletAt(b.x, b.y)) {
-      if (b.kind !== 1) w.juice.wallHit(mx, my, Math.atan2(b.vy, b.vx));
-      b.dead = true;
+    // 地形: このステップで進んだ線のどこで壁に入るか（壁の手前にいる敵には、先に当てる）
+    let wallT = 2;
+    for (const t of WALL_SAMPLES) {
+      if (map.stopsBulletAt(b.px + (b.x - b.px) * t, b.py + (b.y - b.py) * t)) {
+        wallT = t;
+        break;
+      }
     }
     if (!b.dead) {
       // ゾンビ
@@ -179,7 +188,7 @@ export function updateBullets(w: World, dt: number): void {
         if (z.dead || z.spawnT < 0.3) continue;
         if (b.hits.includes(z.id)) continue;
         const t = segmentCircleT(b.px, b.py, b.x, b.y, z.x, z.y, z.r + (b.kind === 1 ? 10 : 2));
-        if (t >= 0) hitList.push({ t, z });
+        if (t >= 0 && t <= wallT) hitList.push({ t, z });
       }
       if (hitList.length > 1) hitList.sort((a, c) => a.t - c.t);
       for (const { t, z } of hitList) {
@@ -212,6 +221,14 @@ export function updateBullets(w: World, dt: number): void {
         }
         break;
       }
+    }
+    if (!b.dead && wallT <= 1) {
+      const wx = b.px + (b.x - b.px) * wallT;
+      const wy = b.py + (b.y - b.py) * wallT;
+      if (b.kind !== 1) w.juice.wallHit(wx, wy, Math.atan2(b.vy, b.vx));
+      b.x = wx;
+      b.y = wy;
+      b.dead = true;
     }
     if (b.travel <= 0) b.dead = true;
     if (b.dead) {
@@ -339,10 +356,15 @@ export function updateAcids(w: World, dt: number): void {
   for (let i = w.puddles.length - 1; i >= 0; i--) {
     const pd = w.puddles[i];
     pd.t += dt;
-    if (!p.downed && Math.hypot(p.x - pd.x, p.y - pd.y) < pd.r) {
-      p.hp -= pd.dps * dt * (1 - w.stats.armor);
+    if (!p.downed && p.inv <= 0 && w.phase === 'night' && Math.hypot(p.x - pd.x, p.y - pd.y) < pd.r) {
+      const d = pd.dps * dt * (1 - w.stats.armor);
+      p.hp -= d;
+      w.log.hurt += d;
       p.hurtT = Math.min(p.hurtT, 0.2);
-      if (p.hp <= 0) w.hurtPlayer(1, 0);
+      if (p.hp <= 0) {
+        p.hp = 0.01;
+        w.hurtPlayer(1, 0);
+      }
     }
     if (fx.chance(dt * 6)) w.juice.particles.spawn(PT.ACID, pd.x + fx.range(-pd.r, pd.r) * 0.7, pd.y + fx.range(-pd.r, pd.r) * 0.7, 0, -20, 0.5, 2);
     if (pd.t >= pd.life) w.puddles.splice(i, 1);

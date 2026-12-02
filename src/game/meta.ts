@@ -79,18 +79,41 @@ export interface Difficulty {
   desc: string;
   /** 火種の倍率 */
   reward: number;
+  /** この夜を越えると山を下りられる（踏破）。0 は終わりがない */
+  lastNight: number;
 }
 
 export const DIFFICULTIES: Difficulty[] = [
-  { id: 0, name: 'ふつう', desc: '', reward: 1 },
-  { id: 1, name: 'きびしい', desc: '敵が硬く、多く、痛い。火種 ×1.5', reward: 1.5 },
-  { id: 2, name: '地獄', desc: '覚悟して。火種 ×2', reward: 2 },
+  { id: 0, name: 'ふつう', desc: '三十夜を越えれば、山を下りられる', reward: 1, lastNight: 30 },
+  { id: 1, name: 'きびしい', desc: '敵が硬く、多く、痛い。三十夜まで。火種 ×1.5', reward: 1.5, lastNight: 30 },
+  { id: 2, name: '地獄', desc: '夜が明けきることはない。火種 ×2', reward: 2, lastNight: 0 },
 ];
 
-/** 難しさが選べるか。選べないなら条件の文を返す */
+/** 踏破の夜（0 は終わりがない） */
+export function finalNight(d: number): number {
+  return (DIFFICULTIES[d] ?? DIFFICULTIES[0]).lastNight;
+}
+
+/** 節目: その難しさで、この夜を初めて越えると短冊が出て、次の難しさが開く */
+export interface Milestone {
+  diff: number;
+  night: number;
+  /** 越えた印（Meta.marks に残す） */
+  mark: string;
+  /** 開く難しさ */
+  opens: number;
+}
+
+export const MILESTONES: Milestone[] = [
+  { diff: 0, night: 10, mark: 'm10', opens: 1 },
+  { diff: 1, night: 15, mark: 'm15', opens: 2 },
+];
+
+/** 難しさが選べるか。選べないなら条件の文を返す（open1・open2 は、前の決まりで開いていた印） */
 export function difficultyLock(meta: Meta, d: number): string | null {
-  if (d === 1 && meta.records.bestNight < 10) return 'ふつうで第十夜に着くと開く';
-  if (d === 2 && (meta.bestHard ?? 0) < 15) return 'きびしいで第十五夜に着くと開く';
+  const has = (k: string): boolean => meta.marks.includes(k);
+  if (d === 1 && !has('m10') && !has('open1')) return 'ふつうで第十夜を越えると開く';
+  if (d === 2 && !has('m15') && !has('open2')) return 'きびしいで第十五夜を越えると開く';
   return null;
 }
 
@@ -158,8 +181,16 @@ export function applyRunStart(w: World, meta: Meta, charId: string, difficulty: 
 }
 
 /** ゲームオーバーで得る火種 */
-export function hidaneEarned(w: World): number {
-  const base = (w.night - 1) * 3 + Math.floor(w.run.kills / 60) + w.run.bosses * 10;
+/** 踏破したときに足す火種（難しさの倍率を掛けたもの） */
+export function clearBonus(w: World): number {
   const d = DIFFICULTIES[w.difficulty] ?? DIFFICULTIES[0];
-  return Math.max(0, Math.round(base * d.reward));
+  return Math.round(40 * d.reward);
+}
+
+/** 周回の終わりに残る火種。cleared: 最後の夜まで越えた（踏破。越えた夜に今の夜も数え、踏破の分を足す） */
+export function hidaneEarned(w: World, cleared = false): number {
+  const nights = cleared ? w.night : w.night - 1;
+  const base = nights * 3 + Math.floor(w.run.kills / 60) + w.run.bosses * 10;
+  const d = DIFFICULTIES[w.difficulty] ?? DIFFICULTIES[0];
+  return Math.max(0, Math.round(base * d.reward)) + (cleared ? clearBonus(w) : 0);
 }

@@ -6,6 +6,8 @@ export interface Recipe {
   dur: number;
   variants: number;
   gain?: number;
+  /** 繰り返す音: 終わりのこの秒数を始まりに重ねてつなぐ（つなぎ目でぷつっと鳴らないように。長さはこの分だけ短くなる） */
+  seam?: number;
   build: (ctx: OAC, out: AudioNode, v: number) => void;
 }
 
@@ -253,6 +255,7 @@ export const RECIPES = {
     dur: 1.0,
     variants: 1,
     gain: 0.5,
+    seam: 1 / 17,
     build: (c: OAC, o: AudioNode) => {
       const n = noise(c, 0, 1.0);
       const am = c.createGain();
@@ -264,7 +267,8 @@ export const RECIPES = {
       lg.connect(am.gain);
       chain(n, filt(c, 'lowpass', 1100, 0.8), filt(c, 'highpass', 140, 0.7), am, o);
       const n2 = noise(c, 0, 1.0, 'brown');
-      chain(n2, filt(c, 'lowpass', 300, 0.7), env(c, 0, 0.01, 2, 0.6), o);
+      // 低い唸り（以前は 1 秒で消えていく山で、繰り返すたびに跳ねていた。同じ平均の量で一定に）
+      chain(n2, filt(c, 'lowpass', 300, 0.7), gainNode(c, 0.2), o);
     },
   },
   explosion: {
@@ -670,6 +674,7 @@ export const RECIPES = {
     dur: 4.0,
     variants: 1,
     gain: 0.45,
+    seam: 0.15,
     build: (c: OAC, o: AudioNode) => {
       // うなる風（帯域をゆっくり上げ下げして、始めと終わりをそろえる）
       for (const [f0, f1, q, v] of [
@@ -843,6 +848,7 @@ export const RECIPES = {
     dur: 3.0,
     variants: 1,
     gain: 0.5,
+    seam: 0.15,
     build: (c: OAC, o: AudioNode) => {
       chain(noise(c, 0, 3.0, 'brown'), filt(c, 'lowpass', 500, 0.7), o);
       for (let i = 0; i < 40; i++) click(c, o, rnd(0, 2.9), rnd(1200, 5000), rnd(0.05, 0.3), 0.008);
@@ -852,6 +858,7 @@ export const RECIPES = {
     dur: 4.0,
     variants: 1,
     gain: 0.35,
+    seam: 0.2,
     build: (c: OAC, o: AudioNode) => {
       chain(noise(c, 0, 4.0, 'brown'), filt(c, 'lowpass', 260, 0.7), o);
       // 虫の声
@@ -896,8 +903,10 @@ export const RECIPES = {
     dur: 4.0,
     variants: 1,
     gain: 0.25,
+    seam: 0.25,
     build: (c: OAC, o: AudioNode) => {
-      chain(noise(c, 0, 4.0, 'brown'), filt(c, 'lowpass', 400, 0.7), env(c, 0, 0.01, 8, 0.5), o);
+      // 遠い風の音（以前は 4 秒の中で消えていく山で、繰り返すたびに大きく戻っていた。同じ平均の量で一定に）
+      chain(noise(c, 0, 4.0, 'brown'), filt(c, 'lowpass', 400, 0.7), gainNode(c, 0.17), o);
       for (let i = 0; i < 6; i++) {
         const t = rnd(0, 3.6);
         for (let k = 0; k < 3; k++) {

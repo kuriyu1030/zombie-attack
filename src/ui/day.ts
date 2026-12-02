@@ -243,7 +243,7 @@ export class DayUI {
       h('div', { class: 'fc-wrow' }, h('div', { class: 'fc-weather' + (fc.boss ? ' blood' : '') }, info.name), effects),
       h('div', { class: 'fc-body' }, svg as unknown as Node, h('div', { class: 'fc-lines' }, ...fc.lines.map((l) => h('div', { text: l })))),
       kindRow,
-      h('div', { class: 'fc-foot' }, h('span', { text: `${fc.dirs.map(dirName).join('・')} ／ 約 ${fc.count} 体` }), next),
+      h('div', { class: 'fc-foot' }, h('span', { text: `${[...fc.dirs].sort((a, b) => a - b).map(dirName).join('・')} ／ 約 ${fc.count} 体` }), next),
     );
     void w;
   }
@@ -347,11 +347,11 @@ export class DayUI {
         for (let i = 1; i <= 5; i++) pips.append(h('i', { class: i <= o.level ? (i === 5 ? 'on awake' : 'on') : '' }));
         let action: HTMLElement;
         if (!o.owned) {
-          action = btn(h('span', null, '買う', h('small', { text: yen(o.cost) })), () => this.buyWeapon(id), 'shop-buy' + (w.money < o.cost ? ' disabled' : ''));
+          action = btn(h('span', null, '買う', h('small', { text: yen(o.cost) })), this.once(() => this.buyWeapon(id)), 'shop-buy' + (w.money < o.cost ? ' disabled' : ''));
         } else if (o.cost <= 0) {
           action = h('div', { class: 'shop-max', text: '覚醒済み' });
         } else {
-          action = btn(h('span', null, o.awakenNext ? '覚醒' : '強化', h('small', { text: yen(o.cost) })), () => this.buyWeapon(id), 'shop-buy' + (o.awakenNext ? ' awaken' : '') + (w.money < o.cost ? ' disabled' : ''));
+          action = btn(h('span', null, o.awakenNext ? '覚醒' : '強化', h('small', { text: yen(o.cost) })), this.once(() => this.buyWeapon(id)), 'shop-buy' + (o.awakenNext ? ' awaken' : '') + (w.money < o.cost ? ' disabled' : ''));
         }
         const sub = o.awakenNext ? `覚醒：${def.awaken.name}（${def.awaken.desc}）` : o.owned ? (o.cost > 0 ? `次：${o.note}` : `${def.awaken.name}：${def.awaken.desc}`) : def.desc;
         this.shopBody.append(
@@ -365,24 +365,24 @@ export class DayUI {
         const cost = blueprintCost(id);
         const action = has
           ? h('div', { class: 'shop-max', text: '持っている' })
-          : btn(h('span', null, '買う', h('small', { text: yen(cost) })), () => {
+          : btn(h('span', null, '買う', h('small', { text: yen(cost) })), this.once(() => {
               if (buyBlueprint(w, id)) {
                 ui('buy', 0.8);
                 this.refresh();
               } else ui('error', 0.4);
-            }, 'shop-buy' + (w.money < cost ? ' disabled' : ''));
+            }), 'shop-buy' + (w.money < cost ? ' disabled' : ''));
         this.shopBody.append(h('div', { class: 'shop-row' + (has ? ' owned' : '') }, h('div', { class: 'shop-info' }, h('div', { class: 'shop-name', text: def.name }), h('div', { class: 'shop-desc', text: def.desc })), action));
       }
     } else {
       for (const it of baseItems(w)) {
         const action = it.blocked
           ? h('div', { class: 'shop-max', text: it.blocked })
-          : btn(h('span', null, '払う', h('small', { text: yen(it.cost) })), () => {
+          : btn(h('span', null, '払う', h('small', { text: yen(it.cost) })), this.once(() => {
               if (buyBaseItem(w, it.id)) {
                 ui(it.id === 'firewood' ? 'burn' : 'buy', 0.8);
                 this.refresh();
               } else ui('error', 0.4);
-            }, 'shop-buy' + (w.money < it.cost ? ' disabled' : ''));
+            }), 'shop-buy' + (w.money < it.cost ? ' disabled' : ''));
         this.shopBody.append(
           h('div', { class: 'shop-row' }, h('div', { class: 'shop-info' }, h('div', { class: 'shop-name' }, it.name, it.stage ? h('small', { class: 'stage', text: it.stage }) : null), h('div', { class: 'shop-desc', text: it.desc })), action),
         );
@@ -402,6 +402,21 @@ export class DayUI {
       );
       this.toolHint.classList.add('on');
     } else this.toolHint.classList.remove('on');
+  }
+
+  private actAt = 0;
+
+  /**
+   * 買う・強化・直す・撤去の押し直しよけ。押して表が書き換わった直後（0.3秒）は、次の押しを受けない
+   * （ダブルクリックで「買う」のあと同じ所に出る「強化」まで押してしまわないように）
+   */
+  private once(fn: () => void): () => void {
+    return () => {
+      const now = performance.now();
+      if (now - this.actAt < 300) return;
+      this.actAt = now;
+      fn();
+    };
   }
 
   private buyWeapon(id: (typeof ALL_WEAPONS)[number]): void {
@@ -431,17 +446,17 @@ export class DayUI {
     this.popup.innerHTML = '';
     this.popUp =
       up > 0
-        ? btn(h('span', null, h('span', null, padKey('X'), '強化'), h('small', { text: yen(up) })), () => {
+        ? btn(h('span', null, h('span', null, padKey('X'), '強化'), h('small', { text: yen(up) })), this.once(() => {
             if (upgrade(w, s)) this.refresh();
             else ui('error', 0.4);
-          }, 'pop-btn' + (w.money < up ? ' disabled' : ''))
+          }), 'pop-btn' + (w.money < up ? ' disabled' : ''))
         : null;
     this.popRepair =
       rep > 0
-        ? btn(h('span', null, h('span', null, padKey('Y'), s.type === 'mine' ? '仕掛け直す' : '直す'), h('small', { text: yen(rep) })), () => {
+        ? btn(h('span', null, h('span', null, padKey('Y'), s.type === 'mine' ? '仕掛け直す' : '直す'), h('small', { text: yen(rep) })), this.once(() => {
             if (repair(w, s)) this.refresh();
             else ui('error', 0.4);
-          }, 'pop-btn' + (w.money < rep ? ' disabled' : ''))
+          }), 'pop-btn' + (w.money < rep ? ' disabled' : ''))
         : null;
     const hpRatio = s.type === 'mine' ? (s.armed ? 1 : 0) : s.hp / s.maxHp;
     this.popup.append(
@@ -452,11 +467,12 @@ export class DayUI {
         { class: 'pop-actions' },
         this.popUp ?? h('div', { class: 'pop-btn dim', text: '最大' }),
         this.popRepair,
-        btn(h('span', null, '撤去', h('small', { text: `+${yen(ref)}` })), () => {
+        btn(h('span', null, '撤去', h('small', { text: `+${yen(ref)}` })), this.once(() => {
+          if (s.dead) return;
           sell(w, s);
           this.selected = null;
           this.refresh();
-        }, 'pop-btn sell'),
+        }), 'pop-btn sell'),
       ),
     );
     if (s.builtToday) this.popup.append(h('div', { class: 'pop-note', text: '今日建てたものは全額もどる' }));

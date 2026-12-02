@@ -212,7 +212,9 @@ function basicAI(w: World, z: Zombie, dt: number, playerOk: boolean): void {
     const tx = target === 'player' ? p.x : target === 'fire' ? CX : target.x;
     const ty = target === 'player' ? p.y : target === 'fire' ? CY : target.y;
     z.angle = angleDamp(z.angle, Math.atan2(ty - z.y, tx - z.x), 12, dt);
-  } else {
+  } else if (z.kind !== 'spitter') {
+    // 触れていない間は、触れてすぐ殴れるところ（0.15秒）まで待ちを減らす。
+    // 吐く者は同じ待ちを「吐くまで」に使うので、ここで止めない（止めると、いつまでも吐けない）
     z.atkCd = Math.max(z.atkCd - dt, 0.15);
   }
 

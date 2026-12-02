@@ -18,11 +18,13 @@ import { Overlay } from '../gfx/overlay';
 import { PT, Particles } from '../gfx/particles';
 import { Renderer } from '../gfx/render';
 import { DayUI } from '../ui/day';
-import { h, kanji } from '../ui/dom';
+import { fitHeight, h, kanji } from '../ui/dom';
 import { Hud } from '../ui/hud';
 import {
   CardsScreen,
+  ClearScreen,
   GameOverScreen,
+  MilestoneScreen,
   PauseScreen,
   RecordsScreen,
   ResultsScreen,
@@ -41,13 +43,13 @@ import { burnAway, updateBurning, updatePickups } from './pickups';
 import { updatePlayer, type Controls } from './player';
 import { clearRun, loadMeta, loadRun, loadSettings, restoreRun, saveMeta, saveRun, saveSettings, type Meta, type Settings } from './save';
 import { dawnRewards } from './shop';
-import { autoRepair, build, buildCost, canUse, updateStructures } from './structures';
+import { autoRepair, build, buildCost, canUse, fadeVisuals, updateStructures } from './structures';
 import { WEAPONS } from './weapons';
 import { World } from './world';
-import { applyRunStart, hidaneEarned } from './meta';
+import { DIFFICULTIES, MILESTONES, applyRunStart, clearBonus, difficultyLock, finalNight, hidaneEarned, type Milestone } from './meta';
 import { LegacyScreen, SurvivorScreen } from '../ui/camp';
 
-type Mode = 'boot' | 'title' | 'night' | 'dawn' | 'results' | 'slot' | 'cards' | 'day' | 'fall' | 'gameover';
+type Mode = 'boot' | 'title' | 'night' | 'dawn' | 'milestone' | 'results' | 'slot' | 'cards' | 'day' | 'fall' | 'gameover' | 'clear';
 
 /** パッドを使っているときの案内（無いものは HINTS と同じ） */
 const PAD_HINTS: Record<string, string> = {
@@ -114,11 +116,22 @@ export class Game {
   private titleT = 0;
   private slowFrames = 0;
   private dprCap = 2;
+  /** 画質「自動」で下げた解像度の上限（「低」から「自動」に戻したときは、これと端末の値から決め直す） */
+  private autoCap = 2;
+  /** 画質を一段下げた直後の様子見（下げても速くならなければ戻して、それ以上は下げない） */
+  private perfTrial: { fps: number; cap: number; light: boolean; frames: number; kind: 'res' | 'light' } | null = null;
+  /** 解像度を下げても速くならなかった（次からは光と粒子だけを試す） */
+  private perfNoRes = false;
+  private perfStop = false;
   /** 自動の画質で、光と粒子を軽くしたか */
   private autoLight = false;
   private groundScale = 1.25;
   private bossMusic = false;
   private lastNightWasBoss = false;
+  /** 押してすぐ離した射撃を、撃てるようになるまで少しだけ覚えておく（秒） */
+  private fireBuf = 0;
+  /** 昼の手ほどき（ゲームの時間で出す。一時停止中は進まない） */
+  private dayHints: { key: string; at: number }[] = [];
   /** 直近のFPS（main が書き込む） */
   fps = 60;
   /** 自動操縦（?debug=1 のときだけ使う） */
@@ -180,7 +193,7 @@ export class Game {
     this.juice.showNumbers = s.numbers;
     this.renderer.grainOn = s.grain;
     const dev = window.devicePixelRatio || 1;
-    this.dprCap = s.quality === 'low' ? 1 : s.quality === 'high' ? Math.min(2, dev) : Math.min(this.dprCap, Math.min(2, dev));
+    this.dprCap = s.quality === 'low' ? 1 : s.quality === 'high' ? Math.min(2, dev) : Math.min(this.autoCap, 2, dev);
     const light = s.quality === 'low' || (s.quality === 'auto' && this.autoLight);
     this.particles.budget = s.quality === 'low' ? 0.5 : light ? 0.6 : 1;
     this.lighting.scale = light ? 0.35 : 0.5;
@@ -242,7 +255,7 @@ export class Game {
         break;
     }
     // 環境音
-    const night = this.mode === 'night' || this.mode === 'title' || this.mode === 'fall';
+    const night = this.mode === 'night' || this.mode === 'title' || this.mode === 'fall' || this.mode === 'gameover';
     audio.loop('ambN', 'ambNight', night, 0.5);
     audio.loop('ambD', 'ambDay', !night, 0.35);
     const wx = this.mode === 'night' ? this.world.weather : '';
@@ -259,6 +272,7 @@ export class Game {
     this.setModal(null);
     this.paused = false;
     this.hud.show(false);
+    this.hud.hideHint();
     this.day.close();
     this.director = null;
     // タイトルは前のワールドを使い回す（夜のキャンプ）
@@ -388,6 +402,7 @@ export class Game {
     w.player.x = w.player.px = CX + 70;
     w.player.y = w.player.py = CY + 40;
     applyRunStart(w, this.meta, charId, diff);
+    w.run.bestBefore = this.meta.records.bestNight;
     this.meta.lastChar = w.charId;
     this.meta.lastDiff = w.difficulty;
     this.meta.records.runs++;
@@ -415,6 +430,8 @@ export class Game {
     const w = this.world;
     // 昼の買い物で満たしたものを書く（夜の始まりの前に）
     if (this.mode === 'day') this.checkFeats('day');
+    // 夜に着いた時点で「最も長く生きた夜」を書く（途中でやめた挑戦も記録に残し、難しさの解放に数える）
+    this.noteNightReached();
     const fc = this.forecast ?? makeForecast(w);
     this.forecast = fc;
     this.day.close();
@@ -440,7 +457,8 @@ export class Game {
     this.hud.show(true);
     this.overlay.clear();
     const winfo = WEATHER_INFO[fc.weather];
-    this.hud.banner(`第${kanji(w.night)}夜`, fc.boss ? '血の月' : winfo.name !== '晴れ' ? winfo.name : '', fc.boss ? 'boss' : 'night', 2.8);
+    const last = finalNight(w.difficulty) === w.night;
+    this.hud.banner(`第${kanji(w.night)}夜`, last ? '最後の夜' : fc.boss ? '血の月' : winfo.name !== '晴れ' ? winfo.name : '', fc.boss || last ? 'boss' : 'night', 2.8);
     this.juice.sound('nightStart', undefined, undefined, 0.8);
     this.setMode('night');
     // 手ほどき
@@ -451,6 +469,25 @@ export class Game {
       this.queueHint('fire', 28);
     }
     if (w.unlocked.has('ab:grenade')) this.queueHint('grenade', 3);
+  }
+
+  private noteNightReached(): void {
+    const w = this.world;
+    const r = this.meta.records;
+    let changed = false;
+    if (w.night > r.bestNight) {
+      r.bestNight = w.night;
+      changed = true;
+    }
+    if (w.difficulty === 1 && w.night > (this.meta.bestHard ?? 0)) {
+      this.meta.bestHard = w.night;
+      changed = true;
+    }
+    if (w.difficulty === 2 && w.night > (this.meta.bestHell ?? 0)) {
+      this.meta.bestHell = w.night;
+      changed = true;
+    }
+    if (changed) saveMeta(this.meta);
   }
 
   private queueHint(key: string, at: number): void {
@@ -503,12 +540,14 @@ export class Game {
     if (input.wasPressed('next')) cycle = 1;
     if (input.wasPressed('prev')) cycle = -1;
     const canFire = this.mode === 'night';
+    // 押してすぐ離した（トラックパッドのタップなど）ときも、1発は撃つ
+    if (canFire && input.wasPressed('fire')) this.fireBuf = 0.15;
     return {
       mx: mv.x,
       my: mv.y,
       aimX,
       aimY,
-      fire: canFire && (input.isDown('fire') || (input.lastDevice === 'pad' && padAim > 0.85)),
+      fire: canFire && (input.isDown('fire') || this.fireBuf > 0 || (input.lastDevice === 'pad' && padAim > 0.85)),
       dash: input.wasPressed('dash'),
       reload: input.wasPressed('reload'),
       grenade: canFire && input.wasPressed('grenade'),
@@ -517,21 +556,25 @@ export class Game {
     };
   }
 
-  private updateNight(dt: number): void {
+  /** 夜の1ステップ。ヒットストップで止まっていたら true（押した瞬間を次のステップへ持ち越す） */
+  private updateNight(dt: number): boolean {
     const w = this.world;
     const d = this.director!;
     this.juice.lx = w.player.x;
     this.juice.ly = w.player.y;
     if (this.juice.hitstop > 0) {
       this.juice.hitstop -= dt;
-      return;
+      return true;
     }
     w.time += dt;
     w.run.playTime += dt;
     const c = this.readControls();
     const shotsBefore = w.player.shotCount;
     updatePlayer(w, c, dt);
-    if (w.player.shotCount !== shotsBefore) this.overlay.kick(0.25);
+    if (w.player.shotCount !== shotsBefore) {
+      this.overlay.kick(0.25);
+      this.fireBuf = 0;
+    } else this.fireBuf = Math.max(0, this.fireBuf - dt);
     if (w.flowDirty) w.updateFlow();
     w.pflowT -= dt;
     if (w.pflowT <= 0) {
@@ -558,6 +601,9 @@ export class Game {
     w.fire.calmT += dt;
     if (w.fire.calmT > 5 && w.fire.hp > 0 && w.fire.hp < w.fire.max) w.fire.hp = Math.min(w.fire.max, w.fire.hp + w.fire.max * 0.006 * dt);
     this.handleEvents();
+    // 篝火が消えて倒れる場面に移ったら、ここで抜ける
+    // （続けると、止めたばかりの武器の音を鳴らし直したり、同じフレームの夜明けで終わりを上書きしたりする）
+    if (this.mode !== 'night') return false;
 
     // 手ほどき
     for (let i = this.hintQueue.length - 1; i >= 0; i--) {
@@ -601,6 +647,7 @@ export class Game {
     }
 
     if (d.finished) this.beginDawn();
+    return false;
   }
 
   private handleEvents(): void {
@@ -696,6 +743,7 @@ export class Game {
     const c = this.readControls();
     updatePlayer(w, c, dt);
     updateBurning(w, dt);
+    fadeVisuals(w, dt);
     updateBullets(w, dt);
     updateGrenades(w, dt);
     updateAcids(w, dt);
@@ -703,7 +751,99 @@ export class Game {
     w.events.length = 0;
     this.cam.follow(w.player.x, w.player.y, dt, 4);
     this.cam.targetViewH = 900;
-    if (this.modeT > 3.4 && (w.coins.length === 0 || this.modeT > 6)) this.beginResults();
+    if (this.modeT > 3.4 && (w.coins.length === 0 || this.modeT > 6)) this.afterDawn();
+  }
+
+  /** 夜明けのあと: 最後の夜を越えたなら踏破、初めての節目なら短冊、それ以外は帳簿へ */
+  private afterDawn(): void {
+    const w = this.world;
+    const last = finalNight(w.difficulty);
+    if (last > 0 && w.night >= last) {
+      this.beginClear();
+      return;
+    }
+    const ms = MILESTONES.find((m) => m.diff === w.difficulty && m.night === w.night && !this.meta.marks.includes(m.mark));
+    if (ms) this.beginMilestone(ms);
+    else this.beginResults();
+  }
+
+  /** 節目: 短冊を出して、次の難しさを開く。印は先に残す（短冊の途中で閉じても、開いたままになるように） */
+  private beginMilestone(ms: Milestone): void {
+    const w = this.world;
+    const wasOpen = !difficultyLock(this.meta, ms.opens);
+    this.meta.marks.push(ms.mark);
+    saveMeta(this.meta);
+    this.setMode('milestone');
+    this.hud.show(false);
+    this.hud.hideHint();
+    this.setScreen(new MilestoneScreen(w.night, finalNight(ms.diff), DIFFICULTIES[ms.opens].name, wasOpen, () => this.beginResults()));
+    // 印を押す音は、短冊が下りてきて印が落ちるところで
+    this.juice.sound('cardFlip', undefined, undefined, 0.6);
+    audio.play('stamp', { vol: 0.9, delay: 1.15 });
+  }
+
+  /** 踏破: 最後の夜を越えた朝。周回はここで終わる */
+  private beginClear(): void {
+    const w = this.world;
+    this.slowmo = 1;
+    this.setModal(null);
+    this.hud.show(false);
+    this.hud.hideHint();
+    this.day.close();
+    // 取り損ねたコインも入れる（稼いだコインの数に入れるため）
+    for (const c of w.coins) w.run.coins += c.value;
+    w.coins.length = 0;
+    w.run.nightsCleared++;
+    const r = this.meta.records;
+    const newBest = {
+      night: w.night > (w.run.bestBefore ?? r.bestNight),
+      kills: w.run.kills > r.bestKills,
+      combo: w.run.maxCombo > r.bestCombo,
+    };
+    r.bestNight = Math.max(r.bestNight, w.night);
+    r.bestKills = Math.max(r.bestKills, w.run.kills);
+    r.bestCombo = Math.max(r.bestCombo, w.run.maxCombo);
+    r.totalKills += w.run.kills;
+    r.totalNights++;
+    r.playTime += w.run.playTime;
+    r.bosses += w.run.bosses;
+    r.golden += w.run.golden;
+    if (w.difficulty === 0) r.clearNormal++;
+    else r.clearHard++;
+    this.checkFeats('over');
+    const hidane = hidaneEarned(w, true);
+    this.meta.hidane += hidane;
+    if (w.difficulty === 1) this.meta.bestHard = Math.max(this.meta.bestHard ?? 0, w.night);
+    saveMeta(this.meta);
+    clearRun();
+    this.setMode('clear');
+    this.setScreen(
+      new ClearScreen(
+        {
+          night: w.night,
+          kills: w.run.kills,
+          maxCombo: w.run.maxCombo,
+          coins: w.run.coins,
+          playTime: w.run.playTime,
+          bosses: w.run.bosses,
+          newBest,
+          hidane,
+          hidaneTotal: this.meta.hidane,
+          difficulty: DIFFICULTIES[w.difficulty]?.name ?? '',
+          hard: w.difficulty >= 1,
+          bonus: clearBonus(w),
+        },
+        {
+          retry: () => {
+            this.setScreen(null);
+            this.startNewRun();
+          },
+          title: () => this.toTitle(),
+        },
+      ),
+    );
+    this.juice.sound('dawn', undefined, undefined, 0.7);
+    audio.play('stamp', { vol: 0.9, delay: 2.1 });
   }
 
   // ---------------------------------------------------------------- 夜明けの報酬
@@ -711,6 +851,7 @@ export class Game {
     const w = this.world;
     this.setMode('results');
     this.hud.show(false);
+    this.hud.hideHint();
     // 取り損ねたコインも入れる
     for (const c of w.coins) {
       w.money += c.value;
@@ -722,11 +863,12 @@ export class Game {
     const before = w.money;
     const rewards = dawnRewards(w);
     for (const r of rewards) w.money += r.value;
+    const fireAtDawn = w.fireRatio();
     w.fire.hp = Math.min(w.fire.max, w.fire.hp + w.fire.max * (w.charId === 'yuki' ? 0.35 : 0.15));
     autoRepair(w, w.stats.autoRepair);
     this.meta.records.totalNights++;
     saveMeta(this.meta);
-    this.setScreen(new ResultsScreen(w, rewards, before, () => this.beginSlot()));
+    this.setScreen(new ResultsScreen(w, rewards, before, () => this.beginSlot(), fireAtDawn));
     this.juice.sound('stamp', undefined, undefined, 0.9);
   }
 
@@ -782,6 +924,7 @@ export class Game {
     this.setMode('day');
     w.phase = 'day';
     w.weather = 'clear';
+    w.fire.hitT = 0;
     w.clearNightEntities();
     w.coins.length = 0;
     const p = w.player;
@@ -803,11 +946,14 @@ export class Game {
     if (save && this.forecast) saveRun(w, this.forecast);
     this.day.open(w, this.forecast!);
     this.checkFeats('day');
-    if (w.night === 2) {
-      window.setTimeout(() => this.mode === 'day' && this.showDayHint('build'), 600);
-      window.setTimeout(() => this.mode === 'day' && this.showDayHint('shop'), 9000);
-      window.setTimeout(() => this.mode === 'day' && this.showDayHint('start'), 18000);
-    }
+    this.dayHints =
+      w.night === 2
+        ? [
+            { key: 'build', at: 0.6 },
+            { key: 'shop', at: 9 },
+            { key: 'start', at: 18 },
+          ]
+        : [];
   }
 
   private showDayHint(key: string): void {
@@ -821,6 +967,13 @@ export class Game {
   private updateDay(dt: number): void {
     const w = this.world;
     w.time += dt;
+    for (let i = 0; i < this.dayHints.length; i++) {
+      if (this.modeT >= this.dayHints[i].at) {
+        this.showDayHint(this.dayHints[i].key);
+        this.dayHints.splice(i, 1);
+        break;
+      }
+    }
     this.juice.lx = CX;
     this.juice.ly = CY;
     updateStructures(w, dt);
@@ -905,6 +1058,8 @@ export class Game {
   private beginFall(): void {
     if (this.mode === 'fall') return;
     this.setMode('fall');
+    this.hud.hideHint();
+    this.hintQueue = [];
     this.world.phase = 'idle';
     this.hud.banner('篝火が消えた。', '', 'end', 3.4);
     this.juice.flash('#000000', 0.4);
@@ -926,6 +1081,7 @@ export class Game {
     const sdt = dt * this.slowmo;
     w.time += sdt;
     updateZombies(w, sdt);
+    fadeVisuals(w, sdt);
     updateBullets(w, sdt);
     updateGrenades(w, sdt);
     updatePickups(w, sdt, false);
@@ -941,10 +1097,11 @@ export class Game {
     this.paused = false;
     this.setModal(null);
     this.hud.show(false);
+    this.hud.hideHint();
     this.day.close();
     const r = this.meta.records;
     const newBest = {
-      night: w.night > r.bestNight,
+      night: w.night > (w.run.bestBefore ?? r.bestNight),
       kills: w.run.kills > r.bestKills,
       combo: w.run.maxCombo > r.bestCombo,
     };
@@ -1018,22 +1175,37 @@ export class Game {
   // ---------------------------------------------------------------- 毎ステップ
   update(dt: number): void {
     input.poll();
+    // 前面の画面・モード・一時停止が途中で変わったら、このステップの残りでは「押した瞬間」を使わない。
+    // （一時停止の「あきらめる」を Enter で選ぶと、同じ Enter で終わりの画面の「もう一度」まで押される、などを防ぐ）
+    const s0 = this.screen;
+    const m0 = this.modal;
+    const mode0 = this.mode;
+    const p0 = this.paused;
+    const guard = (): void => {
+      if (this.screen !== s0 || this.modal !== m0 || this.mode !== mode0 || this.paused !== p0) input.consume();
+    };
     // パッドで画面を動かす（自分で動かす画面は除く）。昼の指先は updateDay で動かす
     document.body.classList.toggle('pad', input.lastDevice === 'pad');
     const front = this.modal ?? this.screen;
     this.padNav.update(front && !front.padSelf ? front.el : null);
+    guard();
     if (this.mode !== 'day' || this.paused) this.padPointer.hide();
     this.modeT += this.paused ? 0 : dt;
     if (this.modal) this.modal.update?.(dt);
+    guard();
     if (this.paused) {
-      if (input.keyPressed('Escape') || input.keyPressed('KeyP') || input.padTap(9)) {
+      // 一時停止のメニューでは、パッドの B も「つづける」（ほかの画面の B と同じ「もどる」）
+      if (input.keyPressed('Escape') || input.keyPressed('KeyP') || input.padTap(9) || input.padTap(1)) {
         if (this.modal instanceof PauseScreen) this.resume();
       }
       input.endStep();
       return;
     }
     if (this.screen && !this.modal) this.screen.update?.(dt);
+    guard();
 
+    // ヒットストップで夜の処理が止まっているあいだは、押した瞬間を捨てずに次へ持ち越す
+    let keepPresses = false;
     switch (this.mode) {
       case 'title':
         this.updateTitle(dt);
@@ -1043,7 +1215,7 @@ export class Game {
           this.pause();
           break;
         }
-        this.updateNight(dt);
+        keepPresses = this.updateNight(dt);
         break;
       case 'dawn':
         if (input.wasPressed('pause')) {
@@ -1053,13 +1225,17 @@ export class Game {
         this.updateDawn(dt);
         break;
       case 'day':
+        // 遊んだ時間は、昼の支度や帳簿・籤・カードの間も数える（以前は夜と夜明けだけだった）
+        this.world.run.playTime += dt;
         this.updateDay(dt);
         break;
       case 'fall':
+        this.world.run.playTime += dt;
         this.updateFall(dt);
         break;
       default:
         // 帳簿・籤・カード・終わりの画面の背景
+        if (this.mode === 'milestone' || this.mode === 'results' || this.mode === 'slot' || this.mode === 'cards') this.world.run.playTime += dt;
         this.world.time += dt;
         updatePickups(this.world, dt, true);
         this.cam.follow(this.world.player.x, this.world.player.y - 40, dt, 2);
@@ -1078,7 +1254,7 @@ export class Game {
     this.cam.update(dt);
     music.update(dt);
     this.checkPerf();
-    input.endStep();
+    if (!keepPresses || this.mode !== 'night' || this.paused) input.endStep();
   }
 
   private updateTitle(dt: number): void {
@@ -1105,39 +1281,67 @@ export class Game {
     audio.loop('fire', 'fireLoop', true, 0.45);
   }
 
-  /** 画質「自動」: 重い状態が続いたら、一段ずつ軽くする（上げ直しはしない） */
+  /**
+   * 画質「自動」: 重い状態が続いたら、一段ずつ軽くする（上げ直しはしない）。
+   * 下げても速くならないとき（画面の書き換えが 30 回に抑えられている端末など）は、その段を戻して、それ以上は下げない
+   */
   private checkPerf(): void {
-    if (this.settings.quality !== 'auto') return;
+    if (this.settings.quality !== 'auto' || this.perfStop) return;
     const fps = this.fps;
-    if (fps < 45 && (this.mode === 'night' || this.mode === 'title')) this.slowFrames++;
+    const watching = this.mode === 'night' || this.mode === 'title';
+    const trial = this.perfTrial;
+    if (trial) {
+      if (!watching || this.paused) return;
+      if (++trial.frames < 180) return;
+      this.perfTrial = null;
+      if (fps < trial.fps * 1.05 + 1) {
+        // 効かなかった段を戻す。解像度が効かなければ光と粒子を試し、それも効かなければ、もう下げない
+        this.autoCap = trial.cap;
+        this.autoLight = trial.light;
+        if (trial.kind === 'res') this.perfNoRes = true;
+        else this.perfStop = true;
+        this.applySettings();
+      }
+      return;
+    }
+    if (fps < 45 && watching && !this.paused) this.slowFrames++;
     else this.slowFrames = Math.max(0, this.slowFrames - 2);
     if (this.slowFrames > 240) {
       this.slowFrames = 0;
-      this.lowerQuality();
+      const before = { fps, cap: this.autoCap, light: this.autoLight, frames: 0 };
+      const kind = this.lowerQuality();
+      if (kind) this.perfTrial = { ...before, kind };
+      else this.perfStop = true;
     }
   }
 
-  /** 画質を一段下げる。もう下げられなければ false */
-  lowerQuality(): boolean {
+  /** 画質「自動」を一段下げる。下げたものの種類（解像度か、光と粒子か）を返す。もう下げられなければ null */
+  lowerQuality(): 'res' | 'light' | null {
     const dev = window.devicePixelRatio || 1;
-    const cur = Math.min(dev, this.dprCap);
-    // 1. 解像度を 1 倍まで、少しずつ下げる
-    if (cur > 1) {
-      this.dprCap = Math.max(1, cur - 0.25);
+    const cur = Math.min(dev, 2, this.autoCap);
+    let kind: 'res' | 'light';
+    if (cur > 1 && !this.perfNoRes) {
+      // 1. 解像度を 1 倍まで、少しずつ下げる
+      this.autoCap = Math.max(1, cur - 0.25);
+      kind = 'res';
     } else if (!this.autoLight) {
       // 2. 光と粒子を軽くする
       this.autoLight = true;
-      this.applySettings();
-    } else if (window.innerWidth * window.innerHeight * cur * cur > 2.2e6 && cur > 0.75) {
+      kind = 'light';
+    } else if (!this.perfNoRes && window.innerWidth * window.innerHeight * cur * cur > 2.2e6 && cur > 0.75) {
       // 3. 大きな画面では、1 倍より下げる（少しぼやけるが、塗る量が減る）
-      this.dprCap = cur > 0.86 ? 0.85 : 0.75;
-    } else return false;
-    this.resize();
-    return true;
+      this.autoCap = cur > 0.86 ? 0.85 : 0.75;
+      kind = 'res';
+    } else return null;
+    this.applySettings();
+    return kind;
   }
 
   // ---------------------------------------------------------------- 描画
   render(alpha: number, frameDt: number): void {
+    // 低い画面では、前面の画面の中身を縮めて収める（帳簿の「次へ」が画面の外に出ないように）
+    if (this.screen) fitHeight(this.screen.el);
+    if (this.modal) fitHeight(this.modal.el);
     const w = this.world;
     const a = this.paused ? 1 : alpha;
     this.renderer.render(w, a, this.paused ? 0 : frameDt * (this.mode === 'fall' ? this.slowmo : 1));
