@@ -1,0 +1,208 @@
+import { RECIPES, type Recipe, type SoundName } from './sfx';
+
+interface PlayOpts {
+  vol?: number;
+  rate?: number;
+  pan?: number;
+  /** 再生開始の遅れ（秒） */
+  delay?: number;
+}
+
+interface VoiceRule {
+  max: number;
+  gap: number;
+}
+
+const RULES: Partial<Record<SoundName, VoiceRule>> = {
+  hit: { max: 6, gap: 0.025 },
+  hitCrit: { max: 4, gap: 0.03 },
+  kill: { max: 5, gap: 0.03 },
+  coin: { max: 8, gap: 0.018 },
+  groan: { max: 3, gap: 0.35 },
+  smg: { max: 4, gap: 0.03 },
+  minigun: { max: 4, gap: 0.02 },
+  turret: { max: 4, gap: 0.05 },
+  pistol: { max: 4, gap: 0.04 },
+  explosion: { max: 4, gap: 0.05 },
+  zAttack: { max: 3, gap: 0.12 },
+  bark: { max: 2, gap: 0.2 },
+  spit: { max: 2, gap: 0.1 },
+  tick: { max: 3, gap: 0.02 },
+  slotTick: { max: 3, gap: 0.03 },
+  burn: { max: 3, gap: 0.06 },
+  fireHit: { max: 2, gap: 0.15 },
+  structHit: { max: 3, gap: 0.08 },
+  uiMove: { max: 2, gap: 0.03 },
+};
+
+export class AudioEngine {
+  ctx: AudioContext | null = null;
+  private master!: GainNode;
+  sfxBus!: GainNode;
+  musicBus!: GainNode;
+  ambBus!: GainNode;
+  private buffers = new Map<SoundName, AudioBuffer[]>();
+  private active = new Map<SoundName, number>();
+  private lastPlay = new Map<SoundName, number>();
+  private loops = new Map<string, { src: AudioBufferSourceNode; gain: GainNode }>();
+  ready = false;
+  private rendering: Promise<void> | null = null;
+
+  volMaster = 0.8;
+  volSfx = 0.9;
+  volMusic = 0.6;
+
+  /** ユーザー操作のあとに呼ぶ（ブラウザの自動再生制限のため） */
+  unlock(): void {
+    if (!this.ctx) {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC({ latencyHint: 'interactive' });
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 10;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.15;
+      this.master = this.ctx.createGain();
+      this.sfxBus = this.ctx.createGain();
+      this.musicBus = this.ctx.createGain();
+      this.ambBus = this.ctx.createGain();
+      this.sfxBus.connect(comp);
+      this.musicBus.connect(comp);
+      this.ambBus.connect(comp);
+      comp.connect(this.master);
+      this.master.connect(this.ctx.destination);
+      this.applyVolumes();
+      this.rendering = this.renderAll();
+    }
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  applyVolumes(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(this.volMaster, t, 0.02);
+    this.sfxBus.gain.setTargetAtTime(this.volSfx, t, 0.02);
+    this.musicBus.gain.setTargetAtTime(this.volMusic * 0.8, t, 0.02);
+    this.ambBus.gain.setTargetAtTime(this.volSfx * 0.7, t, 0.02);
+  }
+
+  private async renderAll(): Promise<void> {
+    const sr = 44100;
+    const names = Object.keys(RECIPES) as SoundName[];
+    await Promise.all(
+      names.map(async (name) => {
+        const r: Recipe = RECIPES[name];
+        const out: AudioBuffer[] = [];
+        for (let v = 0; v < r.variants; v++) {
+          const off = new OfflineAudioContext(1, Math.ceil(sr * r.dur), sr);
+          const g = off.createGain();
+          g.gain.value = r.gain ?? 1;
+          g.connect(off.destination);
+          r.build(off, g, v);
+          try {
+            out.push(await off.startRendering());
+          } catch {
+            /* 生成に失敗した音は鳴らさない */
+          }
+        }
+        this.buffers.set(name, out);
+      }),
+    );
+    this.ready = true;
+  }
+
+  async whenReady(): Promise<void> {
+    if (this.rendering) await this.rendering;
+  }
+
+  play(name: SoundName, o: PlayOpts = {}): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ready) return;
+    const list = this.buffers.get(name);
+    if (!list || list.length === 0) return;
+    const now = ctx.currentTime;
+    const rule = RULES[name];
+    if (rule) {
+      const n = this.active.get(name) ?? 0;
+      if (n >= rule.max) return;
+      const last = this.lastPlay.get(name) ?? -1;
+      if (now - last < rule.gap) return;
+    }
+    this.lastPlay.set(name, now);
+    const buf = list[Math.floor(Math.random() * list.length)];
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = o.rate ?? 1;
+    const g = ctx.createGain();
+    g.gain.value = o.vol ?? 1;
+    let node: AudioNode = g;
+    if (o.pan !== undefined && o.pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, o.pan));
+      g.connect(p);
+      node = p;
+    }
+    src.connect(g);
+    node.connect(this.sfxBus);
+    this.active.set(name, (this.active.get(name) ?? 0) + 1);
+    src.onended = () => {
+      this.active.set(name, Math.max(0, (this.active.get(name) ?? 1) - 1));
+      g.disconnect();
+      node.disconnect();
+    };
+    src.start(now + (o.delay ?? 0));
+  }
+
+  /** ループ音（火炎放射・ミニガンの回転など） */
+  loop(key: string, name: SoundName, on: boolean, vol = 1, rate = 1): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ready) return;
+    const cur = this.loops.get(key);
+    if (on) {
+      if (cur) {
+        cur.gain.gain.setTargetAtTime(vol, ctx.currentTime, 0.03);
+        cur.src.playbackRate.setTargetAtTime(rate, ctx.currentTime, 0.05);
+        return;
+      }
+      const list = this.buffers.get(name);
+      if (!list || !list[0]) return;
+      const src = ctx.createBufferSource();
+      src.buffer = list[0];
+      src.loop = true;
+      src.playbackRate.value = rate;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      g.gain.setTargetAtTime(vol, ctx.currentTime, 0.03);
+      src.connect(g);
+      g.connect(name === 'ambNight' || name === 'ambDay' || name === 'rain' || name === 'fireLoop' ? this.ambBus : this.sfxBus);
+      src.start();
+      this.loops.set(key, { src, gain: g });
+    } else if (cur) {
+      cur.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.06);
+      const s = cur.src;
+      setTimeout(() => {
+        try {
+          s.stop();
+        } catch {
+          /* すでに止まっている */
+        }
+      }, 400);
+      this.loops.delete(key);
+    }
+  }
+
+  stopAllLoops(): void {
+    for (const k of [...this.loops.keys()]) {
+      const l = this.loops.get(k);
+      if (l) this.loop(k, 'fireLoop', false);
+    }
+  }
+
+  get time(): number {
+    return this.ctx ? this.ctx.currentTime : 0;
+  }
+}
+
+export const audio = new AudioEngine();

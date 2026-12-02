@@ -1,0 +1,889 @@
+import { clamp, damp, lerp, noise1 } from '../core/math';
+import { fx } from '../core/rng';
+import { CELL, CX, CY, FIRE_RADIUS } from '../game/constants';
+import { STRUCTS, type StructId } from '../game/defs';
+import type { World } from '../game/world';
+import { WEAPONS } from '../game/weapons';
+import type { Camera } from './camera';
+import { makeCanvas, type Ctx, type RGB } from './canvas';
+import type { Decals } from './decals';
+import type { Ground } from './ground';
+import type { Juice } from './juice';
+import type { Lighting } from './lighting';
+import type { Particles } from './particles';
+import { envBaseSize, envSprite } from './sprites/env';
+import { LOOKS, drawPlayerBody } from './sprites/player';
+import { bonfireBase, coinSprite, drawFloodHead, drawLantern, drawTurretHead, healSprite, structSprite } from './sprites/props';
+import { zombieSprite } from './sprites/zombies';
+
+export interface BuildGhost {
+  type: StructId;
+  cx: number;
+  cy: number;
+  ok: boolean;
+}
+
+const AMBIENT: Record<string, RGB> = {
+  clear: { r: 46, g: 54, b: 88 },
+  fog: { r: 62, g: 68, b: 84 },
+  rain: { r: 36, g: 42, b: 64 },
+  fullmoon: { r: 70, g: 82, b: 118 },
+  quiet: { r: 40, g: 48, b: 80 },
+  horde: { r: 42, g: 46, b: 76 },
+  bloodmoon: { r: 78, g: 30, b: 34 },
+};
+const DAY: RGB = { r: 255, g: 248, b: 236 };
+const DUSK: RGB = { r: 196, g: 120, b: 112 };
+
+function lerpRgb(a: RGB, b: RGB, t: number): RGB {
+  return { r: lerp(a.r, b.r, t), g: lerp(a.g, b.g, t), b: lerp(a.b, b.b, t) };
+}
+
+export class Renderer {
+  readonly ctx: Ctx;
+  darkness = 0;
+  /** タイトル画面などで外周を暗くする */
+  ghost: BuildGhost | null = null;
+  selected: import('../game/entities').Structure | null = null;
+  showBuildRadius = false;
+  time = 0;
+  /** 直前のフレームの経過時間（描画中の発生量を時間で決めるため） */
+  frameDt = 0;
+  devW = 1;
+  devH = 1;
+  private shadow: HTMLCanvasElement;
+  private vignette: HTMLCanvasElement | null = null;
+  private grain: HTMLCanvasElement;
+  private fogTex: HTMLCanvasElement;
+  private rain: { x: number; y: number; l: number; s: number }[] = [];
+  grainOn = true;
+  /** 照準カーソル（ワールド座標） */
+  cursor: { x: number; y: number } | null = null;
+
+  constructor(
+    readonly canvas: HTMLCanvasElement,
+    readonly cam: Camera,
+    readonly lighting: Lighting,
+    public ground: Ground,
+    readonly decals: Decals,
+    readonly particles: Particles,
+    readonly juice: Juice,
+  ) {
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) throw new Error('canvas 2d が使えません');
+    this.ctx = ctx;
+    // 影
+    const [sc, sctx] = makeCanvas(64, 64);
+    const g = sctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(0,0,0,0.55)');
+    g.addColorStop(0.6, 'rgba(0,0,0,0.3)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    sctx.fillStyle = g;
+    sctx.fillRect(0, 0, 64, 64);
+    this.shadow = sc;
+    // フィルムグレイン
+    const [gc, gctx] = makeCanvas(256, 256);
+    const img = gctx.createImageData(256, 256);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = 128 + (Math.random() - 0.5) * 120;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+    gctx.putImageData(img, 0, 0);
+    this.grain = gc;
+    // 霧
+    const [fc, fctx] = makeCanvas(512, 512);
+    for (let i = 0; i < 40; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const r = 60 + Math.random() * 120;
+      for (const [ox, oy] of [
+        [0, 0],
+        [512, 0],
+        [-512, 0],
+        [0, 512],
+        [0, -512],
+      ]) {
+        const gg = fctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        gg.addColorStop(0, 'rgba(200,205,215,0.22)');
+        gg.addColorStop(1, 'rgba(200,205,215,0)');
+        fctx.fillStyle = gg;
+        fctx.fillRect(0, 0, 512, 512);
+      }
+    }
+    this.fogTex = fc;
+  }
+
+  resize(cssW: number, cssH: number, dpr: number): void {
+    this.devW = Math.round(cssW * dpr);
+    this.devH = Math.round(cssH * dpr);
+    this.canvas.width = this.devW;
+    this.canvas.height = this.devH;
+    this.canvas.style.width = cssW + 'px';
+    this.canvas.style.height = cssH + 'px';
+    this.cam.setScreen(cssW, cssH, dpr);
+    // ビネット
+    const [vc, vctx] = makeCanvas(this.devW, this.devH);
+    const r = Math.hypot(this.devW, this.devH) / 2;
+    const g = vctx.createRadialGradient(this.devW / 2, this.devH / 2, r * 0.45, this.devW / 2, this.devH / 2, r * 1.05);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.75)');
+    vctx.fillStyle = g;
+    vctx.fillRect(0, 0, this.devW, this.devH);
+    this.vignette = vc;
+    this.rain = [];
+  }
+
+  private ambient(w: World): RGB {
+    const night = AMBIENT[w.weather] ?? AMBIENT.clear;
+    const d = this.darkness;
+    if (d < 0.5) return lerpRgb(DAY, DUSK, d * 2);
+    return lerpRgb(DUSK, night, (d - 0.5) * 2);
+  }
+
+  render(w: World, alpha: number, dt: number): void {
+    this.time += dt;
+    this.frameDt = dt;
+    const ctx = this.ctx;
+    const cam = this.cam;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#0b0d0a';
+    ctx.fillRect(0, 0, this.devW, this.devH);
+    cam.apply(ctx);
+    const b = cam.bounds(60);
+    const lerpPos = (o: { x: number; y: number; px: number; py: number }): [number, number] => [
+      o.px + (o.x - o.px) * alpha,
+      o.py + (o.y - o.py) * alpha,
+    ];
+
+    this.ground.draw(ctx, b.x0, b.y0, b.x1, b.y1, 2);
+    this.decals.draw(ctx, b.x0, b.y0, b.x1, b.y1);
+
+    // 酸だまり
+    for (const pd of w.puddles) {
+      const k = 1 - pd.t / pd.life;
+      ctx.globalAlpha = Math.min(1, k * 2) * 0.45;
+      ctx.fillStyle = '#7fae2a';
+      ctx.beginPath();
+      ctx.ellipse(pd.x, pd.y, pd.r, pd.r * 0.85, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 建設範囲
+    if (this.showBuildRadius) {
+      ctx.save();
+      ctx.setLineDash([14, 10]);
+      ctx.lineDashOffset = -this.time * 20;
+      ctx.strokeStyle = 'rgba(255,214,150,0.45)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(CX, CY, w.buildRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 小道具の影（昼ほど濃い）
+    const props = w.map.props;
+    const shadowA = 0.25 + (1 - this.darkness) * 0.75;
+    ctx.globalAlpha = shadowA;
+    for (const pr of props) {
+      if (pr.x + 200 < b.x0 || pr.x - 200 > b.x1 || pr.y + 200 < b.y0 || pr.y - 200 > b.y1) continue;
+      const sp = envSprite(pr.kind, pr.variant);
+      const base = envBaseSize(pr.kind);
+      const s = base ? pr.size / base : 1;
+      const off = pr.tall ? 14 : 4;
+      ctx.save();
+      ctx.translate(pr.x + off, pr.y + off * 1.3);
+      ctx.rotate(pr.rot);
+      ctx.drawImage(sp.shadow, (-sp.w / 2) * s, (-sp.h / 2) * s, sp.w * s, sp.h * s);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+
+    // 低い小道具
+    for (const pr of props) {
+      if (pr.tall) continue;
+      if (pr.x + 120 < b.x0 || pr.x - 120 > b.x1 || pr.y + 120 < b.y0 || pr.y - 120 > b.y1) continue;
+      this.drawProp(ctx, pr);
+    }
+
+    // 篝火の土台
+    const fb = bonfireBase();
+    ctx.drawImage(fb, CX - 55, CY - 55, 110, 110);
+
+    // 施設
+    for (const s of w.structs) {
+      if (s.x + 60 < b.x0 || s.x - 60 > b.x1 || s.y + 60 < b.y0 || s.y - 60 > b.y1) continue;
+      this.drawStruct(ctx, w, s);
+    }
+
+    // 死体
+    for (const c of w.corpses) {
+      if (!c.sprite) continue;
+      const k = c.t < c.life - 2 ? 1 : Math.max(0, (c.life - c.t) / 2);
+      ctx.globalAlpha = k;
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.angle + Math.PI);
+      const s = c.size * c.scale;
+      ctx.drawImage(c.sprite, -s / 2, -s / 2, s, s);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+
+    // 影（動くもの）
+    ctx.globalAlpha = 0.85;
+    for (const z of w.zombies) {
+      if (z.x < b.x0 || z.x > b.x1 || z.y < b.y0 || z.y > b.y1) continue;
+      const [x, y] = lerpPos(z);
+      const r = z.r * 1.25;
+      ctx.drawImage(this.shadow, x - r + 2, y - r * 0.8 + 4, r * 2, r * 1.7);
+    }
+    {
+      const [x, y] = lerpPos(w.player);
+      ctx.drawImage(this.shadow, x - 16 + 2, y - 13 + 4, 32, 27);
+    }
+    ctx.globalAlpha = 1;
+
+    // コイン・回復
+    for (const c of w.coins) {
+      const [x, y] = lerpPos(c);
+      if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) continue;
+      const tier = c.value >= 25 ? 2 : c.value >= 5 ? 1 : 0;
+      const spr = coinSprite(tier);
+      const sz = spr.width / 2;
+      const sx = Math.abs(Math.cos(c.spin + this.time * 6)) * 0.7 + 0.3;
+      ctx.globalAlpha = 0.5;
+      ctx.drawImage(this.shadow, x - sz * 0.4, y - sz * 0.2, sz * 0.8, sz * 0.5);
+      ctx.globalAlpha = 1;
+      ctx.drawImage(spr, x - (sz * sx) / 2, y - sz / 2 - c.z, sz * sx, sz);
+    }
+    for (const h of w.heals) {
+      const bob = Math.sin(this.time * 4 + h.x) * 2;
+      ctx.drawImage(healSprite(), h.x - 14, h.y - 14 - h.z + bob, 28, 28);
+    }
+
+    // ゾンビ
+    for (const z of w.zombies) {
+      if (z.x + 80 < b.x0 || z.x - 80 > b.x1 || z.y + 80 < b.y0 || z.y - 80 > b.y1) continue;
+      const [x, y] = lerpPos(z);
+      const frame = Math.floor(z.anim) & 3;
+      const spr = zombieSprite(z.kind, z.variant, frame);
+      let size = spr.size * (z.elite === 2 ? 1.12 : 1);
+      if (z.kind === 'bloater' && z.windup > 0) size *= 1 + z.windup * 0.5 + Math.sin(z.windup * 40) * 0.04;
+      if (z.kind === 'nushi' && z.state === 3) size *= 1 + Math.min(1, z.stateT / 0.8) * 0.12;
+      const lunge = z.lunge * 6;
+      ctx.save();
+      ctx.translate(x + Math.cos(z.angle) * lunge, y + Math.sin(z.angle) * lunge);
+      ctx.rotate(z.angle);
+      ctx.globalAlpha = Math.min(1, z.spawnT * 1.5);
+      const img = z.flash > 0 ? spr.flash : spr.c;
+      ctx.drawImage(img, -size / 2, -size / 2, size, size);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+
+    // プレイヤー
+    this.drawPlayer(ctx, w, alpha);
+
+    // グレネード・酸
+    for (const g of w.grenades) {
+      const k = Math.min(1, g.t / g.dur);
+      const h = Math.sin(k * Math.PI) * (g.thrown ? 60 : 26);
+      ctx.globalAlpha = 0.5;
+      ctx.drawImage(this.shadow, g.x - 6, g.y - 4, 12, 8);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#2f3527';
+      ctx.beginPath();
+      ctx.arc(g.x, g.y - h, g.thrown ? 4.5 : 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const a of w.acids) {
+      const k = Math.min(1, a.t / a.dur);
+      const h = Math.sin(k * Math.PI) * 50;
+      ctx.globalAlpha = 0.5;
+      ctx.drawImage(this.shadow, a.x - 7, a.y - 5, 14, 10);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = a.rock ? '#6a645c' : '#8fd12e';
+      ctx.beginPath();
+      ctx.arc(a.x, a.y - h, a.rock ? 9 : 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    this.particles.drawLit(ctx, b.x0, b.y0, b.x1, b.y1);
+
+    // 霧（照らされたところだけ白く浮かぶ）
+    if (w.weather === 'fog' && this.darkness > 0.3) {
+      ctx.save();
+      ctx.globalAlpha = 0.9 * this.darkness;
+      const off = (this.time * 12) % 512;
+      for (let x = Math.floor(b.x0 / 512) * 512 - 512; x < b.x1 + 512; x += 512)
+        for (let y = Math.floor(b.y0 / 512) * 512 - 512; y < b.y1 + 512; y += 512) ctx.drawImage(this.fogTex, x + off, y, 512, 512);
+      ctx.restore();
+    }
+
+    // 高い小道具（樹冠・屋根）
+    const p = w.player;
+    for (const pr of props) {
+      if (!pr.tall) continue;
+      if (pr.x + 220 < b.x0 || pr.x - 220 > b.x1 || pr.y + 220 < b.y0 || pr.y - 220 > b.y1) continue;
+      const near = Math.hypot(p.x - pr.x, p.y - pr.y) < pr.size * 0.95;
+      pr.fade = damp(pr.fade, near ? 0.32 : 1, 8, dt);
+      ctx.globalAlpha = pr.fade;
+      this.drawProp(ctx, pr);
+    }
+    ctx.globalAlpha = 1;
+
+    // ---- 光 ----
+    if (this.darkness > 0.02) {
+      this.lighting.ambient = this.ambient(w);
+      this.lighting.begin();
+      this.addLights(w);
+      this.lighting.render(ctx, cam, this.devW, this.devH);
+      cam.apply(ctx);
+    } else {
+      this.lighting.ambient = DAY;
+    }
+
+    // ---- 発光物 ----
+    this.drawEmissive(ctx, w, alpha, b);
+    this.particles.drawEmissive(ctx, b.x0, b.y0, b.x1, b.y1);
+
+    // 建設のゴースト
+    if (this.ghost) this.drawGhost(ctx, w, this.ghost);
+    if (this.selected && !this.selected.dead) this.drawSelected(ctx, w, this.selected);
+
+    // ---- 画面空間 ----
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (w.weather === 'rain' && this.darkness > 0.1) this.drawRain(ctx, dt);
+    this.drawFloats(ctx);
+    this.drawPost(ctx, w);
+  }
+
+  private drawProp(ctx: Ctx, pr: import('../game/map').Prop): void {
+    const sp = envSprite(pr.kind, pr.variant);
+    const base = envBaseSize(pr.kind);
+    const s = base ? pr.size / base : 1;
+    ctx.save();
+    ctx.translate(pr.x, pr.y);
+    if (pr.kind !== 'sign') ctx.rotate(pr.rot);
+    ctx.drawImage(sp.c, (-sp.w / 2) * s, (-sp.h / 2) * s, sp.w * s, sp.h * s);
+    ctx.restore();
+  }
+
+  private drawStruct(ctx: Ctx, w: World, s: import('../game/entities').Structure): void {
+    const shake = s.hitT > 0 ? fx.range(-1.5, 1.5) : 0;
+    const spr = structSprite(s.type, s.level, s.armed);
+    const size = spr.width / 2;
+    ctx.save();
+    ctx.translate(s.x + shake, s.y + shake);
+    ctx.drawImage(spr, -size / 2, -size / 2, size, size);
+    if (s.type === 'turret') {
+      ctx.rotate(s.angle);
+      drawTurretHead(ctx, s.level, s.muzzle > 0);
+    } else if (s.type === 'flood') {
+      ctx.rotate(s.angle);
+      drawFloodHead(ctx, s.level, this.darkness > 0.3);
+    } else if (s.type === 'lantern') {
+      const sway = Math.sin(this.time * 1.7 + s.id) * 0.15;
+      ctx.translate(0, -14);
+      ctx.rotate(sway);
+      ctx.translate(0, 9);
+      drawLantern(ctx, s.level, this.darkness);
+    }
+    ctx.restore();
+    // 損傷
+    if (s.type !== 'mine' && s.hp < s.maxHp) {
+      const k = s.hp / s.maxHp;
+      if (k < 0.66) {
+        ctx.strokeStyle = 'rgba(10,6,4,0.7)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(s.x - 10, s.y - 8);
+        ctx.lineTo(s.x - 2, s.y);
+        ctx.lineTo(s.x - 6, s.y + 9);
+        if (k < 0.33) {
+          ctx.moveTo(s.x + 12, s.y - 10);
+          ctx.lineTo(s.x + 3, s.y - 2);
+          ctx.lineTo(s.x + 9, s.y + 6);
+        }
+        ctx.stroke();
+      }
+    }
+    if (s.flash > 0) {
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(s.x - 20, s.y - 20, 40, 40);
+      ctx.globalAlpha = 1;
+    }
+    void w;
+  }
+
+  private drawPlayer(ctx: Ctx, w: World, alpha: number): void {
+    const p = w.player;
+    const x = p.px + (p.x - p.px) * alpha;
+    const y = p.py + (p.y - p.py) * alpha;
+    const look = LOOKS[w.charId] ?? LOOKS.haruto;
+    ctx.save();
+    ctx.translate(x, y);
+    if (p.downed) {
+      ctx.globalAlpha = 0.85;
+      ctx.rotate(p.angle + Math.PI / 2);
+      ctx.scale(1, 0.8);
+    } else {
+      ctx.rotate(p.angle);
+    }
+    if (p.inv > 0 && !p.downed && p.dashT <= 0 && Math.floor(this.time * 20) % 2 === 0) ctx.globalAlpha = 0.55;
+    if (p.dashT > 0) ctx.scale(1.12, 0.9);
+    drawPlayerBody(ctx, look, {
+      walk: p.walk,
+      recoil: p.recoil,
+      weapon: w.weapon.id,
+      spin: this.time * 40 * p.spin,
+      moving: Math.hypot(p.vx, p.vy) > 30,
+      sitting: p.sitting,
+      dash: p.dashT,
+      t: this.time,
+    });
+    ctx.restore();
+  }
+
+  private addLights(w: World): void {
+    const L = this.lighting;
+    const d = this.darkness;
+    const t = this.time;
+    // 篝火
+    const fr = w.fireRatio();
+    const flick = 0.92 + noise1(t * 7, 1) * 0.06 + noise1(t * 17, 2) * 0.03;
+    const fireR = (170 + 300 * Math.sqrt(fr)) * flick * (w.weather === 'rain' ? 0.85 : 1);
+    L.add(CX, CY - 8, fireR, '#ff9a4a', 1.25 * d, 0);
+    L.add(CX, CY - 4, fireR * 0.45, '#ffd8a0', 0.7 * d, 0);
+    // プレイヤー
+    const p = w.player;
+    if (!p.downed) {
+      const vision = w.stats.vision * (w.weather === 'fog' ? 0.62 : 1);
+      L.add(p.x + Math.cos(p.angle) * 10, p.y + Math.sin(p.angle) * 10, 600 * vision, '#fff3d6', 0.95 * d, 1, p.angle);
+      L.add(p.x, p.y, 125, '#ffe9c8', 0.55 * d, 0);
+    } else {
+      L.add(p.x, p.y, 90, '#ff7a6a', 0.5 * d, 0);
+    }
+    // 一時的な光
+    for (const l of this.juice.lights) {
+      L.add(l.x, l.y, l.r, l.color, l.intensity * (l.life / l.max) * Math.max(0.35, d), l.kind, l.angle);
+    }
+    // 施設
+    for (const s of w.structs) {
+      if (s.type === 'flood') {
+        const lv = s.def.levels[s.level - 1];
+        L.add(s.x, s.y, (lv.radius ?? 300) * 1.25, '#e8f0ff', 0.9 * d, 1, s.angle);
+        L.add(s.x, s.y, 110, '#e8f0ff', 0.5 * d, 0);
+      } else if (s.type === 'lantern') {
+        const pulse = 0.85 + Math.sin(t * 2 + s.id) * 0.1;
+        L.add(s.x, s.y - 6, 220 + s.level * 40, '#ff8a5a', 0.85 * d * pulse, 0);
+      } else if (s.type === 'mine' && s.armed) {
+        if (Math.floor(t * 2 + s.id) % 2 === 0) L.add(s.x, s.y, 30, '#ff3020', 0.6 * d, 0);
+      }
+    }
+    // 燃えているゾンビ・変異体
+    for (const z of w.zombies) {
+      if (z.burn > 0) L.add(z.x, z.y, 110, '#ff8a3a', 0.7 * d, 0);
+      else if (z.kind === 'golden') L.add(z.x, z.y, 120, '#ffd56a', 0.6 * d, 0);
+      else if (z.kind === 'bloater') L.add(z.x, z.y, 50, '#b8ff6a', 0.3 * d, 0);
+    }
+    for (const pd of w.puddles) L.add(pd.x, pd.y, pd.r * 2, '#a8e050', 0.35 * d, 0);
+    for (const g of w.grenades) L.add(g.x, g.y, 40, '#ff6a3a', 0.4 * d, 0);
+  }
+
+  private drawEmissive(ctx: Ctx, w: World, alpha: number, b: { x0: number; y0: number; x1: number; y1: number }): void {
+    const L = this.lighting;
+    const d = this.darkness;
+    const t = this.time;
+    ctx.globalCompositeOperation = 'lighter';
+
+    // 篝火の炎
+    this.drawFlames(ctx, w);
+
+    // 変異体のオーラ・攻撃の予兆
+    for (const z of w.zombies) {
+      if (z.x + 100 < b.x0 || z.x - 100 > b.x1 || z.y + 100 < b.y0 || z.y - 100 > b.y1) continue;
+      const x = z.px + (z.x - z.px) * alpha;
+      const y = z.py + (z.y - z.py) * alpha;
+      if (z.elite) {
+        const col = z.elite === 1 ? '#ff4a3a' : z.elite === 2 ? '#b46aff' : '#ffd24a';
+        ctx.globalAlpha = 0.55 + Math.sin(t * 6 + z.id) * 0.15;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(x, y, z.r * 1.5, 0, Math.PI * 2);
+        ctx.stroke();
+        L.glow(ctx, x, y, z.r * 3, col, 0.25);
+      }
+      // 目
+      const spr = zombieSprite(z.kind, z.variant, 0);
+      if (spr.eyes.length && d > 0.15) {
+        const c = Math.cos(z.angle);
+        const s = Math.sin(z.angle);
+        const sc = z.elite === 2 ? 1.12 : 1;
+        const eyeCol = z.elite === 1 ? '#ff2a1a' : z.def.eye;
+        const glowA = (0.55 + 0.45 * d) * Math.min(1, z.spawnT * 2);
+        for (const e of spr.eyes) {
+          const ex = x + (e.x * c - e.y * s) * sc + Math.cos(z.angle) * z.lunge * 6;
+          const ey = y + (e.x * s + e.y * c) * sc + Math.sin(z.angle) * z.lunge * 6;
+          const er = z.kind === 'nushi' ? 3.2 : 1.6;
+          ctx.globalAlpha = glowA;
+          ctx.fillStyle = eyeCol;
+          ctx.fillRect(ex - er * 0.6, ey - er * 0.6, er * 1.2, er * 1.2);
+          L.glow(ctx, ex, ey, er * 5, eyeCol, glowA * 0.7);
+        }
+      }
+      // 吐く者の溜め
+      if (z.kind === 'spitter' && z.windup > 0) {
+        const k = Math.min(1, z.windup / 0.75);
+        L.glow(ctx, x + Math.cos(z.angle) * 10, y + Math.sin(z.angle) * 10, 10 + k * 30, '#b8ff4a', 0.4 + k * 0.6);
+      }
+      // 膨れの破裂前
+      if (z.kind === 'bloater' && z.windup > 0) {
+        L.glow(ctx, x, y, 40 + z.windup * 80, '#c8ff6a', 0.6);
+      }
+      // ボスの予兆
+      if (z.kind === 'nushi') this.drawBossTells(ctx, z, x, y);
+      // 体力バー
+      if ((z.hurtT < 2 && z.hp < z.maxHp && z.kind !== 'nushi') || (z.elite && z.hp < z.maxHp)) {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = Math.min(1, 2 - z.hurtT) * 0.9;
+        const wbar = Math.max(18, z.r * 1.8);
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(x - wbar / 2 - 1, y - z.r - 12, wbar + 2, 5);
+        ctx.fillStyle = z.elite ? '#ffb04a' : '#d8443a';
+        ctx.fillRect(x - wbar / 2, y - z.r - 11, wbar * clamp(z.hp / z.maxHp, 0, 1), 3);
+        ctx.globalCompositeOperation = 'lighter';
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 弾（曳光）
+    for (const bl of w.bullets) {
+      if (bl.kind === 1) continue;
+      const sp = Math.hypot(bl.vx, bl.vy) || 1;
+      const len = Math.min(42, sp * 0.022);
+      const tx = bl.x - (bl.vx / sp) * len;
+      const ty = bl.y - (bl.vy / sp) * len;
+      ctx.globalAlpha = 0.95;
+      ctx.strokeStyle = bl.kind === 2 ? '#ffc06a' : bl.crit ? '#fff0a0' : '#fff6e0';
+      ctx.lineWidth = bl.crit ? 3 : 2;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(bl.x, bl.y);
+      ctx.stroke();
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#ffb060';
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // 銃口の閃光
+    const p = w.player;
+    const wdef = WEAPONS[w.weapon.id];
+    if (!p.downed && p.recoil > wdef.recoil * 0.55 && wdef.kind !== 'flame') {
+      const c = Math.cos(p.angle);
+      const s = Math.sin(p.angle);
+      const reach = w.weapon.id === 'pistol' ? 26 : w.weapon.id === 'rifle' ? 40 : w.weapon.id === 'minigun' ? 40 : 34;
+      const mx = p.x + c * reach;
+      const my = p.y + s * reach;
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(p.angle + fx.range(-0.2, 0.2));
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = '#fff4c8';
+      const fl = 10 + wdef.recoil * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -3);
+      ctx.lineTo(fl, 0);
+      ctx.lineTo(0, 3);
+      ctx.lineTo(fl * 0.3, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      L.glow(ctx, mx, my, 26 + wdef.recoil * 2, '#ffc27a', 0.8);
+    }
+
+    // 火炎放射器の種火
+    if (w.weapon.id === 'flamer' && !p.downed) {
+      const c = Math.cos(p.angle);
+      const s = Math.sin(p.angle);
+      L.glow(ctx, p.x + c * 36, p.y + s * 36, 8, w.weapon.level >= 5 ? '#7ab8ff' : '#ff9a3c', 0.9);
+    }
+
+    // グレネードの点滅
+    for (const g of w.grenades) {
+      if (Math.floor(t * 12) % 2 === 0) {
+        const k = Math.min(1, g.t / g.dur);
+        const h = Math.sin(k * Math.PI) * (g.thrown ? 60 : 26);
+        L.glow(ctx, g.x, g.y - h, 10, '#ff3a2a', 0.9);
+      }
+    }
+
+    // 提灯の灯り
+    for (const s of w.structs) {
+      if (s.type === 'lantern') L.glow(ctx, s.x, s.y - 6, 22, '#ffb070', 0.35 + d * 0.4);
+      if (s.type === 'mine' && s.armed && Math.floor(t * 2 + s.id) % 2 === 0) L.glow(ctx, s.x, s.y, 6, '#ff3020', 0.9);
+    }
+
+    // 衝撃波の輪
+    for (const r of this.juice.rings) {
+      const k = r.t / r.dur;
+      const rad = r.r0 + (r.r1 - r.r0) * (1 - Math.pow(1 - k, 2));
+      ctx.globalAlpha = (1 - k) * 0.9;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = r.width * (1 - k * 0.6);
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  private drawBossTells(ctx: Ctx, z: import('../game/entities').Zombie, x: number, y: number): void {
+    const t = this.time;
+    if (z.state === 1) {
+      // 突進の予告: 赤い矢印
+      const len = 640;
+      const c = Math.cos(z.angle);
+      const s = Math.sin(z.angle);
+      const pulse = 0.5 + Math.sin(t * 20) * 0.25;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(z.angle);
+      ctx.globalAlpha = pulse * 0.6;
+      ctx.fillStyle = '#ff2a1a';
+      ctx.fillRect(z.r, -z.r * 0.9, len, z.r * 1.8);
+      ctx.globalAlpha = pulse;
+      ctx.beginPath();
+      ctx.moveTo(z.r + len, -z.r * 1.4);
+      ctx.lineTo(z.r + len + 50, 0);
+      ctx.lineTo(z.r + len, z.r * 1.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      void c;
+      void s;
+    } else if (z.state === 3) {
+      const k = Math.min(1, z.stateT / 0.85);
+      ctx.globalAlpha = 0.25 + k * 0.4;
+      ctx.strokeStyle = '#ff4a2a';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(x, y, 300 * k, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 0.12;
+      ctx.fillStyle = '#ff2a1a';
+      ctx.beginPath();
+      ctx.arc(x, y, 300, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (z.state === 5) {
+      // 隙: 頭の上に星
+      for (let i = 0; i < 3; i++) {
+        const a = t * 4 + (i * Math.PI * 2) / 3;
+        this.lighting.glow(ctx, x + Math.cos(a) * 26, y - z.r - 10 + Math.sin(a) * 8, 10, '#ffe08a', 0.9);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawFlames(ctx: Ctx, w: World): void {
+    const t = this.time;
+    const fr = w.fireRatio();
+    const sc = 0.3 + 0.7 * Math.sqrt(fr);
+    const L = this.lighting;
+    const hit = w.fire.hitT > 0 ? 1.25 : 1;
+    // 炭火
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.39;
+      const r = 10 + (i % 3) * 7;
+      const fl = 0.5 + 0.5 * noise1(t * 3 + i, i);
+      L.glow(ctx, CX + Math.cos(a) * r, CY + Math.sin(a) * r, 10, '#ff5a1a', 0.35 + fl * 0.35);
+    }
+    if (fr <= 0) return;
+    // 炎の舌（しずく形を外・中・芯の3層で重ねる）
+    const layers: [number, number, number, number, string][] = [
+      // 本数, 高さ, 幅, 揺れ, 色
+      [5, 50, 15, 1.0, 'rgba(214,62,18,0.55)'],
+      [5, 36, 11, 0.8, 'rgba(255,138,40,0.7)'],
+      [3, 22, 7.5, 0.6, 'rgba(255,226,160,0.85)'],
+    ];
+    for (let li = 0; li < layers.length; li++) {
+      const [n, hh, ww, sway, col] = layers[li];
+      ctx.fillStyle = col;
+      for (let i = 0; i < n; i++) {
+        const u = n === 1 ? 0 : i / (n - 1) - 0.5;
+        const seed = li * 7 + i * 3.1;
+        const nA = noise1(t * 3.1 + seed, seed);
+        const nB = noise1(t * 5.7 + seed * 1.3, seed + 11);
+        const center = 1 - Math.abs(u) * 1.2;
+        const hgt = hh * (0.55 + 0.45 * center) * (0.75 + nB * 0.5) * sc * hit;
+        const wdt = ww * (0.7 + 0.3 * center) * sc;
+        const bx = CX + u * 26 * sc + (nA - 0.5) * 3;
+        const by = CY + 6;
+        const tx = bx + (nA - 0.5) * wdt * 2.2 * sway + Math.sin(t * 2.2 + seed) * 2;
+        const ty = by - hgt;
+        ctx.beginPath();
+        ctx.moveTo(bx - wdt, by);
+        ctx.bezierCurveTo(bx - wdt * 1.05, by - hgt * 0.42, tx - wdt * 0.22, ty + hgt * 0.3, tx, ty);
+        ctx.bezierCurveTo(tx + wdt * 0.22, ty + hgt * 0.3, bx + wdt * 1.05, by - hgt * 0.42, bx + wdt, by);
+        ctx.quadraticCurveTo(bx, by + wdt * 0.9, bx - wdt, by);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    L.glow(ctx, CX, CY - 10 * sc, 54 * sc, '#ffb060', 0.55);
+    L.glow(ctx, CX, CY - 2, 22 * sc, '#fff4d0', 0.7);
+    // 火の粉・煙（時間あたりの量を一定に）
+    const dt = this.frameDt;
+    if (fx.chance(dt * (14 + 26 * sc))) {
+      this.particles.spawn(4 /* EMBER */, CX + fx.range(-14, 14), CY + fx.range(-6, 6), fx.range(-30, 30), fx.range(-90, -40), fx.range(1, 2.2), fx.range(1.6, 2.8), { drag: 0.8, vr: fx.range(-3, 3) });
+    }
+    if (fx.chance(dt * 6)) {
+      this.particles.spawn(2 /* SMOKE */, CX + fx.range(-10, 10), CY - 24, fx.range(-8, 8), -26, fx.range(2, 3), fx.range(10, 16), { drag: 0.6 });
+    }
+    void FIRE_RADIUS;
+  }
+
+  private drawGhost(ctx: Ctx, w: World, g: BuildGhost): void {
+    const x = (g.cx + 0.5) * CELL;
+    const y = (g.cy + 0.5) * CELL;
+    ctx.save();
+    ctx.globalAlpha = 0.55 + Math.sin(this.time * 6) * 0.1;
+    const spr = structSprite(g.type, 1, true);
+    const size = spr.width / 2;
+    ctx.drawImage(spr, x - size / 2, y - size / 2, size, size);
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = g.ok ? '#9fe08a' : '#ff5a4a';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(x - CELL / 2 + 2, y - CELL / 2 + 2, CELL - 4, CELL - 4);
+    // 射程の目安
+    const lv = STRUCTS[g.type].levels[0];
+    const r = g.type === 'turret' ? lv.range : g.type === 'flood' ? lv.radius : g.type === 'mine' ? lv.radius : 0;
+    if (r) {
+      ctx.globalAlpha = 0.5;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+    void w;
+  }
+
+  private drawSelected(ctx: Ctx, w: World, s: import('../game/entities').Structure): void {
+    ctx.save();
+    ctx.strokeStyle = '#ffd58a';
+    ctx.lineWidth = 2.5;
+    ctx.globalAlpha = 0.8 + Math.sin(this.time * 8) * 0.2;
+    ctx.strokeRect(s.x - CELL / 2 + 1, s.y - CELL / 2 + 1, CELL - 2, CELL - 2);
+    const lv = s.def.levels[s.level - 1];
+    const r = s.type === 'turret' ? lv.range : s.type === 'flood' || s.type === 'mine' ? lv.radius : 0;
+    if (r) {
+      ctx.globalAlpha = 0.45;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+    void w;
+  }
+
+  private drawRain(ctx: Ctx, dt: number): void {
+    const W = this.devW;
+    const H = this.devH;
+    const want = Math.round((W * H) / 9000);
+    while (this.rain.length < want) this.rain.push({ x: Math.random() * W, y: Math.random() * H, l: 12 + Math.random() * 18, s: 900 + Math.random() * 500 });
+    ctx.strokeStyle = 'rgba(170,190,220,0.35)';
+    ctx.lineWidth = 1.2 * this.cam.dpr;
+    ctx.beginPath();
+    for (const r of this.rain) {
+      r.y += r.s * dt * this.cam.dpr;
+      r.x -= r.s * 0.18 * dt * this.cam.dpr;
+      if (r.y > H) {
+        r.y = -20;
+        r.x = Math.random() * W * 1.2;
+      }
+      ctx.moveTo(r.x, r.y);
+      ctx.lineTo(r.x + r.l * 0.18 * this.cam.dpr, r.y - r.l * this.cam.dpr);
+    }
+    ctx.stroke();
+  }
+
+  private drawFloats(ctx: Ctx): void {
+    const cam = this.cam;
+    const dpr = cam.dpr;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const f of this.juice.floats) {
+      const s = cam.worldToScreen(f.x, f.y);
+      const k = f.t / f.life;
+      const a = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
+      const scale = 1 + f.pop * (f.crit ? 0.6 : 0.35);
+      const size = f.size * scale * dpr * Math.min(1.25, cam.zoom);
+      ctx.globalAlpha = a;
+      ctx.font = `${Math.round(size)}px "Dela Gothic One", sans-serif`;
+      ctx.lineWidth = Math.max(2, size * 0.16);
+      ctx.strokeStyle = 'rgba(12,8,6,0.9)';
+      ctx.lineJoin = 'round';
+      ctx.strokeText(f.text, s.x * dpr, s.y * dpr);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, s.x * dpr, s.y * dpr);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawPost(ctx: Ctx, w: World): void {
+    const W = this.devW;
+    const H = this.devH;
+    if (this.vignette) {
+      ctx.globalAlpha = 0.55 + this.darkness * 0.35;
+      ctx.drawImage(this.vignette, 0, 0);
+      ctx.globalAlpha = 1;
+    }
+    if (w.weather === 'bloodmoon' && this.darkness > 0.3) {
+      ctx.globalAlpha = 0.12 * this.darkness;
+      ctx.fillStyle = '#5a0a0a';
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    // 瀕死
+    const p = w.player;
+    const hpk = p.hp / w.stats.maxHp;
+    if (w.phase === 'night' && !p.downed && hpk < 0.3) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 6);
+      ctx.globalAlpha = (1 - hpk / 0.3) * (0.35 + pulse * 0.25);
+      ctx.drawImage(this.vignette!, 0, 0);
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = 'rgba(140,0,0,0.25)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    if (this.juice.flashAlpha > 0) {
+      ctx.globalAlpha = this.juice.flashAlpha;
+      ctx.fillStyle = this.juice.flashColor;
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    if (this.grainOn) {
+      ctx.globalAlpha = 0.05;
+      ctx.globalCompositeOperation = 'overlay';
+      const ox = Math.floor(Math.random() * 256);
+      const oy = Math.floor(Math.random() * 256);
+      for (let x = -ox; x < W; x += 256) for (let y = -oy; y < H; y += 256) ctx.drawImage(this.grain, x, y);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    }
+  }
+}
