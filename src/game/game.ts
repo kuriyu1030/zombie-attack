@@ -114,6 +114,8 @@ export class Game {
   private titleT = 0;
   private slowFrames = 0;
   private dprCap = 2;
+  /** 自動の画質で、光と粒子を軽くしたか */
+  private autoLight = false;
   private groundScale = 1.25;
   private bossMusic = false;
   private lastNightWasBoss = false;
@@ -179,8 +181,9 @@ export class Game {
     this.renderer.grainOn = s.grain;
     const dev = window.devicePixelRatio || 1;
     this.dprCap = s.quality === 'low' ? 1 : s.quality === 'high' ? Math.min(2, dev) : Math.min(this.dprCap, Math.min(2, dev));
-    this.particles.budget = s.quality === 'low' ? 0.5 : 1;
-    this.lighting.scale = s.quality === 'low' ? 0.35 : 0.5;
+    const light = s.quality === 'low' || (s.quality === 'auto' && this.autoLight);
+    this.particles.budget = s.quality === 'low' ? 0.5 : light ? 0.6 : 1;
+    this.lighting.scale = light ? 0.35 : 0.5;
     this.resize();
   }
 
@@ -1102,16 +1105,35 @@ export class Game {
     audio.loop('fire', 'fireLoop', true, 0.45);
   }
 
+  /** 画質「自動」: 重い状態が続いたら、一段ずつ軽くする（上げ直しはしない） */
   private checkPerf(): void {
     if (this.settings.quality !== 'auto') return;
     const fps = this.fps;
     if (fps < 45 && (this.mode === 'night' || this.mode === 'title')) this.slowFrames++;
     else this.slowFrames = Math.max(0, this.slowFrames - 2);
-    if (this.slowFrames > 240 && this.dprCap > 1) {
+    if (this.slowFrames > 240) {
       this.slowFrames = 0;
-      this.dprCap = Math.max(1, this.dprCap - 0.5);
-      this.resize();
+      this.lowerQuality();
     }
+  }
+
+  /** 画質を一段下げる。もう下げられなければ false */
+  lowerQuality(): boolean {
+    const dev = window.devicePixelRatio || 1;
+    const cur = Math.min(dev, this.dprCap);
+    // 1. 解像度を 1 倍まで、少しずつ下げる
+    if (cur > 1) {
+      this.dprCap = Math.max(1, cur - 0.25);
+    } else if (!this.autoLight) {
+      // 2. 光と粒子を軽くする
+      this.autoLight = true;
+      this.applySettings();
+    } else if (window.innerWidth * window.innerHeight * cur * cur > 2.2e6 && cur > 0.75) {
+      // 3. 大きな画面では、1 倍より下げる（少しぼやけるが、塗る量が減る）
+      this.dprCap = cur > 0.86 ? 0.85 : 0.75;
+    } else return false;
+    this.resize();
+    return true;
   }
 
   // ---------------------------------------------------------------- 描画

@@ -103,6 +103,7 @@ export class Renderer {
   devH = 1;
   private shadow: HTMLCanvasElement;
   private vignette: HTMLCanvasElement | null = null;
+  private grainPat: CanvasPattern | null = null;
   private grain: HTMLCanvasElement;
   private fogTex: HTMLCanvasElement;
   private rain: { x: number; y: number; l: number; s: number }[] = [];
@@ -1294,13 +1295,19 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
     if (this.grainOn) {
-      ctx.globalAlpha = 0.05;
-      ctx.globalCompositeOperation = 'overlay';
-      const ox = Math.floor(Math.random() * 256);
-      const oy = Math.floor(Math.random() * 256);
-      for (let x = -ox; x < W; x += 256) for (let y = -oy; y < H; y += 256) ctx.drawImage(this.grain, x, y);
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
+      // 粒は模様でいちどに塗る（タイルを何十枚も重ねると、overlay の合成が重い）
+      this.grainPat ??= ctx.createPattern(this.grain, 'repeat');
+      if (this.grainPat) {
+        const ox = Math.floor(Math.random() * 256);
+        const oy = Math.floor(Math.random() * 256);
+        ctx.save();
+        ctx.globalAlpha = 0.05;
+        ctx.globalCompositeOperation = 'overlay';
+        ctx.translate(-ox, -oy);
+        ctx.fillStyle = this.grainPat;
+        ctx.fillRect(ox, oy, W, H);
+        ctx.restore();
+      }
     }
   }
 }
