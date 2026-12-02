@@ -71,7 +71,7 @@ export class TitleScreen implements Screen {
   constructor(
     hasSave: { night: number } | null,
     meta: Meta,
-    cb: { start: () => void; resume: () => void; records: () => void; settings: () => void },
+    cb: { start: () => void; resume: () => void; legacy: () => void; records: () => void; settings: () => void },
   ) {
     const items: HTMLElement[] = [];
     const add = (label: string, sub: string, fn: () => void, cls = ''): void => {
@@ -83,6 +83,7 @@ export class TitleScreen implements Screen {
     };
     if (hasSave) add('つづきから', `第${kanji(hasSave.night)}夜の前から`, cb.resume, 'primary');
     add('はじめから', meta.records.runs === 0 ? '' : '', cb.start, hasSave ? '' : 'primary');
+    if (meta.records.runs > 0) add('火種の継承', `火種 ${yen(meta.hidane)}`, cb.legacy);
     add('記録', '', cb.records);
     add('設定', '', cb.settings);
     this.menu = h('div', { class: 'title-menu' }, ...items);
@@ -506,7 +507,7 @@ export class CardsScreen implements Screen {
   }
 
   private updateButtons(): void {
-    const cost = rerollCost(this.w.night, this.rerolls);
+    const cost = this.rerollPrice();
     this.reroll.innerHTML = '';
     this.reroll.append(h('span', { text: '引き直す' }), h('small', { class: 'cost', text: yen(cost) }));
     this.reroll.classList.toggle('disabled', this.w.money < cost || this.chosen);
@@ -558,9 +559,10 @@ export class CardsScreen implements Screen {
   }
 
   private doReroll(): void {
-    const cost = rerollCost(this.w.night, this.rerolls);
+    const cost = this.rerollPrice();
     if (this.chosen || this.w.money < cost || this.flipped < this.cards.length) return;
     this.w.money -= cost;
+    if (cost === 0) this.w.perks.freeUsed = this.w.night;
     this.rerolls++;
     ui('buy', 0.6);
     this.deal(this.draw());
@@ -583,6 +585,12 @@ export class CardsScreen implements Screen {
     ui(c.rarity === 'legend' ? 'cardLegend' : c.rarity === 'epic' ? 'cardRare' : 'uiSelect', 0.8);
     this.updateButtons();
     this.pending = { card: c, t: 0.7 };
+  }
+
+  /** 今の引き直しの値段（継承「目利きの勘」があれば毎晩一度ただ） */
+  private rerollPrice(): number {
+    if ((this.w.perks.freeReroll ?? 0) > 0 && this.w.perks.freeUsed !== this.w.night) return 0;
+    return rerollCost(this.w.night, this.rerolls);
   }
 
   update(dt: number): void {
@@ -725,6 +733,8 @@ export interface GameOverInfo {
   bosses: number;
   newBest: { night: boolean; kills: boolean; combo: boolean };
   hidane: number;
+  /** 手元の火種（加えた後） */
+  hidaneTotal: number;
 }
 
 export class GameOverScreen implements Screen {
@@ -753,6 +763,9 @@ export class GameOverScreen implements Screen {
         row('倒したヌシ', `${info.bosses}`, false),
         row('遊んだ時間', `${min}分${String(sec).padStart(2, '0')}秒`, false),
       ),
+      info.hidane > 0
+        ? h('div', { class: 'over-hidane' }, h('span', { class: 'hidane' }, h('i', { class: 'hidane-ico' }), h('b', { text: `+${yen(info.hidane)}` })), h('small', { text: `火種が残った（手元 ${yen(info.hidaneTotal)}）` }))
+        : null,
       h('div', { class: 'over-menu' }, ...items),
     );
   }

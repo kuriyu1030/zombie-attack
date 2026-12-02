@@ -39,6 +39,8 @@ import { dawnRewards } from './shop';
 import { autoRepair, build, buildCost, canUse, updateStructures } from './structures';
 import { WEAPONS } from './weapons';
 import { World } from './world';
+import { applyRunStart, hidaneEarned } from './meta';
+import { LegacyScreen, SurvivorScreen } from '../ui/camp';
 
 type Mode = 'boot' | 'title' | 'night' | 'dawn' | 'results' | 'slot' | 'cards' | 'day' | 'fall' | 'gameover';
 
@@ -249,16 +251,31 @@ export class Game {
     this.cam.x = CX;
     this.cam.y = CY;
     this.overlay.clear();
+    this.showTitleScreen();
+    this.setMode('title');
+  }
+
+  private showTitleScreen(): void {
     const save = loadRun();
     this.setScreen(
       new TitleScreen(save ? { night: save.night } : null, this.meta, {
-        start: () => this.startNewRun(),
+        start: () => this.openCamp(),
         resume: () => this.resumeRun(),
+        legacy: () =>
+          this.setModal(
+            new LegacyScreen(
+              this.meta,
+              () => saveMeta(this.meta),
+              () => {
+                this.setModal(null);
+                this.showTitleScreen();
+              },
+            ),
+          ),
         records: () => this.setModal(new RecordsScreen(this.meta, () => this.setModal(null))),
         settings: () => this.openSettings(() => this.setModal(null)),
       }),
     );
-    this.setMode('title');
   }
 
   private spawnLurkers(): void {
@@ -301,7 +318,21 @@ export class Game {
     this.overlay.clear();
   }
 
-  startNewRun(): void {
+  /** 生存者と難しさを選ぶ。初めての一回は選ばせずにすぐ始める */
+  private openCamp(): void {
+    if (this.meta.records.runs === 0) {
+      this.startNewRun('haruto', 0);
+      return;
+    }
+    const s = new SurvivorScreen(this.meta, {
+      start: (charId, diff) => this.startNewRun(charId, diff),
+      back: () => this.showTitleScreen(),
+    });
+    s.onChanged = () => saveMeta(this.meta);
+    this.setScreen(s);
+  }
+
+  startNewRun(charId = this.meta.lastChar ?? 'haruto', diff = this.meta.lastDiff ?? 0): void {
     clearRun();
     // タイトルからならタイトルの地図をそのまま使う（地面を作り直さないので速い）
     this.switchWorld(this.mode === 'title' ? this.world.seed : this.newSeed());
@@ -312,6 +343,9 @@ export class Game {
     w.fire.hp = w.fire.max;
     w.player.x = w.player.px = CX + 70;
     w.player.y = w.player.py = CY + 40;
+    applyRunStart(w, this.meta, charId, diff);
+    this.meta.lastChar = w.charId;
+    this.meta.lastDiff = w.difficulty;
     this.meta.records.runs++;
     saveMeta(this.meta);
     this.forecast = makeForecast(w);
@@ -626,7 +660,7 @@ export class Game {
     const before = w.money;
     const rewards = dawnRewards(w);
     for (const r of rewards) w.money += r.value;
-    w.fire.hp = Math.min(w.fire.max, w.fire.hp + w.fire.max * 0.15);
+    w.fire.hp = Math.min(w.fire.max, w.fire.hp + w.fire.max * (w.charId === 'yuki' ? 0.35 : 0.15));
     autoRepair(w, w.stats.autoRepair);
     this.meta.records.totalNights++;
     saveMeta(this.meta);
@@ -840,14 +874,16 @@ export class Game {
     r.playTime += w.run.playTime;
     r.bosses += w.run.bosses;
     r.golden += w.run.golden;
-    const hidane = Math.max(0, (w.night - 1) * 3 + Math.floor(w.run.kills / 60) + w.run.bosses * 10);
+    const hidane = hidaneEarned(w);
     this.meta.hidane += hidane;
+    if (w.difficulty === 1) this.meta.bestHard = Math.max(this.meta.bestHard ?? 0, w.night);
+    if (w.difficulty === 2) this.meta.bestHell = Math.max(this.meta.bestHell ?? 0, w.night);
     saveMeta(this.meta);
     clearRun();
     this.setMode('gameover');
     this.setScreen(
       new GameOverScreen(
-        { night: w.night, kills: w.run.kills, maxCombo: w.run.maxCombo, coins: w.run.coins, playTime: w.run.playTime, bosses: w.run.bosses, newBest, hidane },
+        { night: w.night, kills: w.run.kills, maxCombo: w.run.maxCombo, coins: w.run.coins, playTime: w.run.playTime, bosses: w.run.bosses, newBest, hidane, hidaneTotal: this.meta.hidane },
         {
           retry: () => {
             this.setScreen(null);

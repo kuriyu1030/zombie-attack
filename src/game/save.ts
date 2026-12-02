@@ -140,6 +140,15 @@ export interface Meta {
   hidane: number;
   seenHints: string[];
   achievements: string[];
+  /** 継承（火種で買った永続強化）の段階 */
+  legacy: Record<string, number>;
+  /** 迎え入れた生存者（ハルト以外） */
+  survivors: string[];
+  lastChar: string;
+  lastDiff: number;
+  /** きびしい・地獄での最高到達夜 */
+  bestHard: number;
+  bestHell: number;
 }
 
 const emptyMeta = (): Meta => ({
@@ -148,6 +157,12 @@ const emptyMeta = (): Meta => ({
   hidane: 0,
   seenHints: [],
   achievements: [],
+  legacy: {},
+  survivors: [],
+  lastChar: 'haruto',
+  lastDiff: 0,
+  bestHard: 0,
+  bestHell: 0,
 });
 
 export function loadMeta(): Meta {
