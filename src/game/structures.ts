@@ -6,6 +6,7 @@ import { MORTAR_MIN, STRUCTS, isBossKind, type StructId } from './defs';
 import { Grenade, type Structure, type Zombie } from './entities';
 import type { World } from './world';
 import { spawnBullet } from './combat';
+import { isWet } from './weather';
 
 const nightScale = (w: World): number => 1 + 0.08 * (w.night - 1);
 
@@ -122,7 +123,7 @@ export function updateStructures(w: World, dt: number): void {
             const sn = Math.sin(s.angle);
             const mx = s.x + c * 20;
             const my = s.y + sn * 20;
-            const k = w.stats.structDmg * nightScale(w) * (w.weather === 'rain' ? 0.75 : 1);
+            const k = w.stats.structDmg * nightScale(w) * (isWet(w) ? 0.75 : 1);
             spawnBullet(w, mx, my, s.angle + fx.range(-0.22, 0.22), 380 * fx.range(0.85, 1.1), R * fx.range(0.8, 1), (lv.dmg ?? 3) * k, {
               pierce: 99,
               knock: 8,

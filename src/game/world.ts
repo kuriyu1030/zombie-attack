@@ -1,4 +1,5 @@
 import { SpatialGrid } from '../core/spatial';
+import { weatherCoin, weatherSpeed } from './weather';
 import { Rng, fx } from '../core/rng';
 import { clamp, dist2 } from '../core/math';
 import type { Juice } from '../gfx/juice';
@@ -120,12 +121,23 @@ export class World {
   difficulty = 0;
   /** 天候（夜ごと） */
   weather: string = 'clear';
+  /** 前の夜の天候（同じ天候が続かないように） */
+  lastWeather = '';
   /** 夜の残り（ディレクターが設定） */
   nightLen = 60;
   bossAlive = false;
   phoenixUsed = 0;
-  /** 放電塔の雷（描画用。点の列と経過時間） */
+  /** 放電塔の雷・落雷（描画用。点の列と経過時間） */
   bolts: { pts: number[]; t: number; dur: number }[] = [];
+  /** 雷雨: 落ちる前の印 */
+  strikes: { x: number; y: number; t: number; dur: number; r: number }[] = [];
+  stormT = 6;
+  stormFlashT = 3;
+  /** 強風: 風の吹いていく向き */
+  windA = 0;
+  windT = 0;
+  /** 雪: 体の冷え（0..1） */
+  cold = 0;
   private tmp: Zombie[] = [];
 
   constructor(
@@ -295,7 +307,7 @@ export class World {
     const z = new Zombie(def);
     const n = this.night;
     const hpMul = (1 + 0.2 * (n - 1) + 0.018 * (n - 1) * (n - 1)) * (1 + this.difficulty * 0.35);
-    const spdMul = Math.min(1.4, 1 + 0.01 * (n - 1)) * (this.weather === 'fullmoon' ? 1.15 : 1);
+    const spdMul = Math.min(1.4, 1 + 0.01 * (n - 1)) * weatherSpeed(this, x, y);
     z.x = z.px = x;
     z.y = z.py = y;
     z.r = def.r;
@@ -500,9 +512,7 @@ export class World {
     if (z.elite) coin *= 3 * this.stats.eliteReward;
     if (z.elite === 3) coin *= 2;
     let value = coin * this.coinScale() * this.comboMul() * this.stats.coinGain * this.stats.killCoin;
-    if (this.weather === 'fog') value *= 1.3;
-    if (this.weather === 'fullmoon') value *= 1.25;
-    if (this.weather === 'horde') value *= 1.4;
+    value *= weatherCoin(this);
     if (z.kind === 'golden') {
       value = 70 * this.coinScale() * this.stats.coinGain;
       this.log.goldenKilled++;
@@ -767,6 +777,10 @@ export class World {
     this.puddles.length = 0;
     this.heals.length = 0;
     this.bolts.length = 0;
+    this.strikes.length = 0;
+    this.stormT = 6;
+    this.stormFlashT = 3;
+    this.cold = 0;
     this.bossAlive = false;
   }
 

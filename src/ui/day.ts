@@ -180,6 +180,28 @@ export class DayUI {
     fire.setAttribute('r', '5');
     fire.setAttribute('class', 'fire');
     svg.append(fire);
+    // 風の向き（点線の矢印。吹いていく側に矢じり）
+    if (fc.wind !== undefined) {
+      const ca = Math.cos(fc.wind);
+      const sa = Math.sin(fc.wind);
+      const line = document.createElementNS(svgNS, 'line');
+      line.setAttribute('x1', (-ca * 30).toFixed(1));
+      line.setAttribute('y1', (-sa * 30).toFixed(1));
+      line.setAttribute('x2', (ca * 24).toFixed(1));
+      line.setAttribute('y2', (sa * 24).toFixed(1));
+      line.setAttribute('class', 'wind');
+      const head = document.createElementNS(svgNS, 'path');
+      const tx = ca * 33;
+      const ty = sa * 33;
+      const pts = [
+        [tx, ty],
+        [tx - ca * 10 - sa * 6, ty - sa * 10 + ca * 6],
+        [tx - ca * 10 + sa * 6, ty - sa * 10 - ca * 6],
+      ];
+      head.setAttribute('d', 'M' + pts.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' L') + ' Z');
+      head.setAttribute('class', 'wind-head');
+      svg.append(line, head);
+    }
     for (const d of fc.dirs) {
       const a = (d / 8) * Math.PI * 2;
       const g = document.createElementNS(svgNS, 'path');
@@ -199,12 +221,23 @@ export class DayUI {
       g.setAttribute('class', 'arrow');
       svg.append(g);
     }
+    // 天候の得なこと・損なこと
+    const info = WEATHER_INFO[fc.weather];
+    const effects = h(
+      'div',
+      { class: 'fc-effects' },
+      ...info.good.map((t) => h('div', { class: 'fc-eff good' }, h('i', { text: '＋' }), t)),
+      ...info.bad.map((t) => h('div', { class: 'fc-eff bad' }, h('i', { text: '－' }), t)),
+    );
+    // 次の血の月まで
+    const left = 5 - (fc.night % 5);
+    const next = fc.boss ? null : h('span', { class: 'fc-next', text: left === 1 ? '次の夜は血の月' : `血の月まで あと${kanji(left)}夜` });
     el.append(
       h('div', { class: 'fc-head' }, h('span', { class: 'fc-tag', text: '今夜の予報' }), h('span', { class: 'fc-night', text: `第${kanji(fc.night)}夜` })),
-      h('div', { class: 'fc-weather' + (fc.boss ? ' blood' : '') }, WEATHER_INFO[fc.weather].name),
+      h('div', { class: 'fc-wrow' }, h('div', { class: 'fc-weather' + (fc.boss ? ' blood' : '') }, info.name), effects),
       h('div', { class: 'fc-body' }, svg as unknown as Node, h('div', { class: 'fc-lines' }, ...fc.lines.map((l) => h('div', { text: l })))),
       kindRow,
-      h('div', { class: 'fc-foot', text: `${fc.dirs.map(dirName).join('・')} ／ 約 ${fc.count} 体` }),
+      h('div', { class: 'fc-foot' }, h('span', { text: `${fc.dirs.map(dirName).join('・')} ／ 約 ${fc.count} 体` }), next),
     );
     void w;
   }

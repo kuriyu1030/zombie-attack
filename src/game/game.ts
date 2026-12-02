@@ -1,4 +1,5 @@
 import { audio } from '../audio/engine';
+import { updateWeather } from './weather';
 import { botControls, botDay } from './bot';
 import { music } from '../audio/music';
 import { input } from '../core/input';
@@ -31,7 +32,7 @@ import { applyCard, drawCards, skipReward } from './cards';
 import { updateAcids, updateBullets, updateGrenades } from './combat';
 import { CX, CY, toCell } from './constants';
 import { BOSS_INFO, BOSS_ORDER, STRUCTS, STRUCT_ORDER } from './defs';
-import { Director, WEATHER_INFO, isBossNight, makeForecast, type Forecast } from './director';
+import { Director, WEATHER_INFO, isBossNight, makeForecast, type Forecast, type Weather } from './director';
 import { burnAway, updateBurning, updatePickups } from './pickups';
 import { updatePlayer, type Controls } from './player';
 import { clearRun, loadMeta, loadRun, loadSettings, restoreRun, saveMeta, saveRun, saveSettings, type Meta, type Settings } from './save';
@@ -218,7 +219,9 @@ export class Game {
     const night = this.mode === 'night' || this.mode === 'title' || this.mode === 'fall';
     audio.loop('ambN', 'ambNight', night, 0.5);
     audio.loop('ambD', 'ambDay', !night, 0.35);
-    audio.loop('rain', 'rain', this.mode === 'night' && this.world.weather === 'rain', 0.5);
+    const wx = this.mode === 'night' ? this.world.weather : '';
+    audio.loop('rain', 'rain', wx === 'rain' || wx === 'storm', wx === 'storm' ? 0.65 : 0.5);
+    audio.loop('wind', 'wind', wx === 'wind' || wx === 'snow', wx === 'wind' ? 0.55 : 0.22);
   }
 
   // ---------------------------------------------------------------- 起動
@@ -381,6 +384,8 @@ export class Game {
     this.renderer.showBuildRadius = false;
     w.clearNightEntities();
     w.weather = fc.weather;
+    w.lastWeather = fc.weather;
+    w.windA = fc.wind ?? 0;
     w.nightLen = fc.duration;
     w.beginNight();
     w.player.sitting = false;
@@ -489,6 +494,7 @@ export class Game {
       w.updatePlayerFlow();
     }
     d.update(dt);
+    updateWeather(w, dt);
     updateZombies(w, dt);
     updateStructures(w, dt);
     updateBullets(w, dt);
@@ -606,6 +612,9 @@ export class Game {
     const w = this.world;
     this.setMode('dawn');
     w.phase = 'dawn';
+    // 夜明けで天候の名残を消す（冷え・落ちかけの雷）
+    w.cold = 0;
+    w.strikes.length = 0;
     burnAway(w, 1.4);
     for (const c of w.corpses) {
       c.burnt = true;
@@ -620,6 +629,7 @@ export class Game {
     audio.loop('flame', 'flamer', false);
     audio.loop('spin', 'minigunSpin', false);
     audio.loop('rain', 'rain', false);
+    audio.loop('wind', 'wind', false);
     this.overlay.clear();
     const p = w.player;
     if (p.downed) {
@@ -1064,6 +1074,11 @@ export class Game {
         this.forecast = makeForecast(this.world);
       },
       boss: () => isBossNight(this.world.night),
+      weather: (name: string) => {
+        this.forecast = makeForecast(this.world, name as Weather);
+        if (this.mode === 'day') this.day.open(this.world, this.forecast);
+        return this.forecast;
+      },
       weapons: () => {
         for (const id of Object.keys(WEAPONS)) this.world.addWeapon(id as keyof typeof WEAPONS);
       },

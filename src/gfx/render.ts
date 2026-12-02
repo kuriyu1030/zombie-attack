@@ -5,6 +5,7 @@ import { MORTAR_MIN, STRUCTS, isBossKind, structReach, type StructId } from '../
 import { TENDRIL_W, tendrilLen } from '../game/bosses';
 import type { Zombie } from '../game/entities';
 import type { World } from '../game/world';
+import { COLD_R } from '../game/weather';
 import { WEAPONS } from '../game/weapons';
 import type { Camera } from './camera';
 import { makeCanvas, type Ctx, type RGB } from './canvas';
@@ -33,9 +34,56 @@ const AMBIENT: Record<string, RGB> = {
   quiet: { r: 40, g: 48, b: 80 },
   horde: { r: 42, g: 46, b: 76 },
   bloodmoon: { r: 78, g: 30, b: 34 },
+  storm: { r: 30, g: 36, b: 58 },
+  wind: { r: 42, g: 50, b: 80 },
+  snow: { r: 86, g: 96, b: 128 },
+  fireflies: { r: 36, g: 54, b: 64 },
 };
 const DAY: RGB = { r: 255, g: 248, b: 236 };
 const DUSK: RGB = { r: 196, g: 120, b: 112 };
+
+/** 冷えたときの画面の縁（霜） */
+function makeFrost(W: number, H: number): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(W, H);
+  const r = Math.hypot(W, H) / 2;
+  const g = ctx.createRadialGradient(W / 2, H / 2, r * 0.55, W / 2, H / 2, r * 1.02);
+  g.addColorStop(0, 'rgba(200,225,255,0)');
+  g.addColorStop(0.65, 'rgba(190,215,250,0.14)');
+  g.addColorStop(1, 'rgba(225,240,255,0.55)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // 縁にだけ、細かい氷の粒と短い筋
+  const s = Math.max(W, H) / 1600;
+  const band = 70 * s;
+  const edgePoint = (): [number, number] => {
+    const e = Math.floor(Math.random() * 4);
+    const d = Math.pow(Math.random(), 2) * band;
+    if (e === 0) return [d, Math.random() * H];
+    if (e === 1) return [W - d, Math.random() * H];
+    if (e === 2) return [Math.random() * W, d];
+    return [Math.random() * W, H - d];
+  };
+  ctx.fillStyle = 'rgba(240,248,255,0.5)';
+  for (let i = 0; i < 900; i++) {
+    const [x, y] = edgePoint();
+    ctx.fillRect(x, y, (0.8 + Math.random() * 1.6) * s, (0.8 + Math.random() * 1.6) * s);
+  }
+  ctx.strokeStyle = 'rgba(235,245,255,0.28)';
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 140; i++) {
+    const [x, y] = edgePoint();
+    const a = Math.random() * Math.PI * 2;
+    const len = (5 + Math.random() * 14) * s;
+    ctx.lineWidth = (0.6 + Math.random() * 0.8) * s;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+    ctx.moveTo(x + Math.cos(a) * len * 0.5, y + Math.sin(a) * len * 0.5);
+    ctx.lineTo(x + Math.cos(a + 0.7) * len * 0.9, y + Math.sin(a + 0.7) * len * 0.9);
+    ctx.stroke();
+  }
+  return c;
+}
 
 function lerpRgb(a: RGB, b: RGB, t: number): RGB {
   return { r: lerp(a.r, b.r, t), g: lerp(a.g, b.g, t), b: lerp(a.b, b.b, t) };
@@ -58,6 +106,10 @@ export class Renderer {
   private grain: HTMLCanvasElement;
   private fogTex: HTMLCanvasElement;
   private rain: { x: number; y: number; l: number; s: number }[] = [];
+  private snow: { x: number; y: number; s: number; r: number; ph: number }[] = [];
+  private leaves: { x: number; y: number; s: number; rot: number; vr: number; size: number; tone: number; ph: number }[] = [];
+  private flies: { x: number; y: number; ph: number; sp: number }[] = [];
+  private frost: HTMLCanvasElement | null = null;
   grainOn = true;
   /** 照準カーソル（ワールド座標） */
   cursor: { x: number; y: number } | null = null;
@@ -134,6 +186,9 @@ export class Renderer {
     vctx.fillRect(0, 0, this.devW, this.devH);
     this.vignette = vc;
     this.rain = [];
+    this.snow = [];
+    this.leaves = [];
+    this.frost = makeFrost(this.devW, this.devH);
   }
 
   private ambient(w: World): RGB {
@@ -161,6 +216,13 @@ export class Renderer {
     ];
 
     this.ground.draw(ctx, b.x0, b.y0, b.x1, b.y1, 2);
+    // 雪の夜は、地面がうっすら白くなる
+    if (w.weather === 'snow' && this.darkness > 0.05) {
+      ctx.globalAlpha = Math.min(1, this.darkness * 1.4) * 0.3;
+      ctx.fillStyle = '#e6edf7';
+      ctx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+      ctx.globalAlpha = 1;
+    }
     this.decals.draw(ctx, b.x0, b.y0, b.x1, b.y1);
 
     // 酸だまり
@@ -402,7 +464,9 @@ export class Renderer {
 
     // ---- 画面空間 ----
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (w.weather === 'rain' && this.darkness > 0.1) this.drawRain(ctx, dt);
+    if ((w.weather === 'rain' || w.weather === 'storm') && this.darkness > 0.1) this.drawRain(ctx, dt, w.weather === 'storm' ? 1.7 : 1);
+    if (w.weather === 'snow' && this.darkness > 0.1) this.drawSnow(ctx, dt);
+    if (w.weather === 'wind' && this.darkness > 0.1) this.drawWind(ctx, dt, w.windA);
     this.drawFloats(ctx);
     this.drawPost(ctx, w);
   }
@@ -703,6 +767,51 @@ export class Renderer {
       if (s.type === 'bench' && s.muzzle > 0) L.glow(ctx, s.x, s.y, 20, '#ffd08a', 0.35);
     }
 
+    // 落雷の印
+    for (const s of w.strikes) {
+      const k = s.t / s.dur;
+      const flick = Math.floor(t * 22) % 2 === 0 ? 1 : 0.55;
+      ctx.globalAlpha = (0.3 + 0.55 * k) * flick;
+      ctx.strokeStyle = '#e3ecff';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([10, 8]);
+      ctx.lineDashOffset = -t * 40;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.04 + 0.14 * k;
+      ctx.fillStyle = '#9fb8ff';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r * (0.3 + 0.7 * k), 0, Math.PI * 2);
+      ctx.fill();
+      // 中で、ちりちりと火花
+      for (let i = 0; i < 2 + Math.floor(k * 4); i++) {
+        const a = fx.range(0, Math.PI * 2);
+        const rr = Math.sqrt(fx.r()) * s.r;
+        L.glow(ctx, s.x + Math.cos(a) * rr, s.y + Math.sin(a) * rr, 6, '#cfe0ff', 0.7);
+      }
+    }
+    ctx.globalAlpha = 1;
+    if (w.weather === 'fireflies' && d > 0.3) this.drawFireflies(ctx, b);
+    // 雪の夜: 火の温もりが届く輪（離れかけたときだけ見せる）
+    if (w.weather === 'snow' && w.phase === 'night') {
+      const pd = Math.hypot(w.player.x - CX, w.player.y - CY);
+      const k = clamp((pd - (COLD_R - 220)) / 200, 0, 1);
+      if (k > 0) {
+        ctx.globalAlpha = 0.35 * k;
+        ctx.strokeStyle = '#ffb070';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([14, 12]);
+        ctx.lineDashOffset = -t * 10;
+        ctx.beginPath();
+        ctx.arc(CX, CY, COLD_R, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      }
+    }
+
     // 放電塔の雷（毎フレーム形を変えて、ちらつかせる）
     for (const bo of w.bolts) {
       const a = 1 - bo.t / bo.dur;
@@ -895,6 +1004,9 @@ export class Renderer {
     const sc = 0.3 + 0.7 * Math.sqrt(fr);
     const L = this.lighting;
     const hit = w.fire.hitT > 0 ? 1.25 : 1;
+    const windy = w.weather === 'wind' && w.phase === 'night';
+    const wvx = windy ? Math.cos(w.windA) : 0;
+    const wvy = windy ? Math.sin(w.windA) : 0;
     // 炭火
     for (let i = 0; i < 9; i++) {
       const a = i * 2.39;
@@ -923,8 +1035,8 @@ export class Renderer {
         const wdt = ww * (0.7 + 0.3 * center) * sc;
         const bx = CX + u * 26 * sc + (nA - 0.5) * 3;
         const by = CY + 6;
-        const tx = bx + (nA - 0.5) * wdt * 2.2 * sway + Math.sin(t * 2.2 + seed) * 2;
-        const ty = by - hgt;
+        const tx = bx + (nA - 0.5) * wdt * 2.2 * sway + Math.sin(t * 2.2 + seed) * 2 + wvx * hgt * 0.45;
+        const ty = by - hgt + wvy * hgt * 0.35;
         ctx.beginPath();
         ctx.moveTo(bx - wdt, by);
         ctx.bezierCurveTo(bx - wdt * 1.05, by - hgt * 0.42, tx - wdt * 0.22, ty + hgt * 0.3, tx, ty);
@@ -939,10 +1051,10 @@ export class Renderer {
     // 火の粉・煙（時間あたりの量を一定に）
     const dt = this.frameDt;
     if (fx.chance(dt * (14 + 26 * sc))) {
-      this.particles.spawn(4 /* EMBER */, CX + fx.range(-14, 14), CY + fx.range(-6, 6), fx.range(-30, 30), fx.range(-90, -40), fx.range(1, 2.2), fx.range(1.6, 2.8), { drag: 0.8, vr: fx.range(-3, 3) });
+      this.particles.spawn(4 /* EMBER */, CX + fx.range(-14, 14), CY + fx.range(-6, 6), fx.range(-30, 30) + wvx * 140, fx.range(-90, -40) + wvy * 140, fx.range(1, 2.2), fx.range(1.6, 2.8), { drag: 0.8, vr: fx.range(-3, 3) });
     }
     if (fx.chance(dt * 6)) {
-      this.particles.spawn(2 /* SMOKE */, CX + fx.range(-10, 10), CY - 24, fx.range(-8, 8), -26, fx.range(2, 3), fx.range(10, 16), { drag: 0.6 });
+      this.particles.spawn(2 /* SMOKE */, CX + fx.range(-10, 10), CY - 24, fx.range(-8, 8) + wvx * 90, -26 + wvy * 90, fx.range(2, 3), fx.range(10, 16), { drag: 0.6 });
     }
     void FIRE_RADIUS;
   }
@@ -1004,25 +1116,120 @@ export class Renderer {
     void w;
   }
 
-  private drawRain(ctx: Ctx, dt: number): void {
+  private drawRain(ctx: Ctx, dt: number, density = 1): void {
     const W = this.devW;
     const H = this.devH;
-    const want = Math.round((W * H) / 9000);
+    const want = Math.round(((W * H) / 9000) * density);
     while (this.rain.length < want) this.rain.push({ x: Math.random() * W, y: Math.random() * H, l: 12 + Math.random() * 18, s: 900 + Math.random() * 500 });
+    const slant = density > 1 ? 0.3 : 0.18;
     ctx.strokeStyle = 'rgba(170,190,220,0.35)';
     ctx.lineWidth = 1.2 * this.cam.dpr;
     ctx.beginPath();
-    for (const r of this.rain) {
+    for (let i = 0; i < want; i++) {
+      const r = this.rain[i];
       r.y += r.s * dt * this.cam.dpr;
-      r.x -= r.s * 0.18 * dt * this.cam.dpr;
+      r.x -= r.s * slant * dt * this.cam.dpr;
       if (r.y > H) {
         r.y = -20;
         r.x = Math.random() * W * 1.2;
       }
       ctx.moveTo(r.x, r.y);
-      ctx.lineTo(r.x + r.l * 0.18 * this.cam.dpr, r.y - r.l * this.cam.dpr);
+      ctx.lineTo(r.x + r.l * slant * this.cam.dpr, r.y - r.l * this.cam.dpr);
     }
     ctx.stroke();
+  }
+
+  /** 雪（画面の上を、ゆれながら流れる） */
+  private drawSnow(ctx: Ctx, dt: number): void {
+    const W = this.devW;
+    const H = this.devH;
+    const dpr = this.cam.dpr;
+    const want = Math.round((W * H) / 6500);
+    while (this.snow.length < want) this.snow.push({ x: Math.random() * W, y: Math.random() * H, s: 40 + Math.random() * 80, r: 0.8 + Math.random() * 2.2, ph: Math.random() * 6.28 });
+    ctx.fillStyle = 'rgba(232,240,255,0.72)';
+    ctx.beginPath();
+    for (let i = 0; i < want; i++) {
+      const f = this.snow[i];
+      f.y += f.s * dt * dpr;
+      f.x += (Math.sin(this.time * 1.3 + f.ph) * 22 - 14) * dt * dpr;
+      if (f.y > H + 6) {
+        f.y = -6;
+        f.x = Math.random() * W * 1.1;
+      }
+      if (f.x < -6) f.x += W + 12;
+      ctx.moveTo(f.x + f.r * dpr, f.y);
+      ctx.arc(f.x, f.y, f.r * dpr, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+
+  /** 強風（枯れ葉が風の向きに飛ぶ） */
+  private drawWind(ctx: Ctx, dt: number, a: number): void {
+    const W = this.devW;
+    const H = this.devH;
+    const dpr = this.cam.dpr;
+    const vx = Math.cos(a);
+    const vy = Math.sin(a);
+    const want = Math.round((W * H) / 20000);
+    while (this.leaves.length < want)
+      this.leaves.push({ x: Math.random() * W, y: Math.random() * H, s: 360 + Math.random() * 360, rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 12, size: 2.4 + Math.random() * 3.2, tone: Math.floor(Math.random() * 3), ph: Math.random() * 6.28 });
+    const TONES = ['rgba(92,74,40,0.85)', 'rgba(110,58,30,0.85)', 'rgba(70,78,40,0.85)'];
+    // 風の筋
+    ctx.strokeStyle = 'rgba(205,215,235,0.1)';
+    ctx.lineWidth = 1.4 * dpr;
+    ctx.beginPath();
+    for (let i = 0; i < want; i++) {
+      const l = this.leaves[i];
+      const wob = Math.sin(this.time * 3 + l.ph) * 60;
+      l.x += (vx * l.s - vy * wob) * dt * dpr;
+      l.y += (vy * l.s + vx * wob) * dt * dpr;
+      l.rot += l.vr * dt;
+      if (l.x < -30) l.x += W + 60;
+      if (l.x > W + 30) l.x -= W + 60;
+      if (l.y < -30) l.y += H + 60;
+      if (l.y > H + 30) l.y -= H + 60;
+      if (i % 3 === 0) {
+        ctx.moveTo(l.x - vx * 150 * dpr, l.y - vy * 150 * dpr);
+        ctx.lineTo(l.x - vx * 20 * dpr, l.y - vy * 20 * dpr);
+      }
+    }
+    ctx.stroke();
+    for (let i = 0; i < want; i++) {
+      const l = this.leaves[i];
+      ctx.save();
+      ctx.translate(l.x, l.y);
+      ctx.rotate(l.rot);
+      ctx.scale(1, 0.45 + 0.4 * Math.abs(Math.sin(l.rot * 0.7)));
+      ctx.fillStyle = TONES[l.tone];
+      ctx.beginPath();
+      ctx.ellipse(0, 0, l.size * dpr, l.size * 0.5 * dpr, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  /** 蛍（ワールド座標。見えている範囲のまわりにだけ飛ばす） */
+  private drawFireflies(ctx: Ctx, b: { x0: number; y0: number; x1: number; y1: number }): void {
+    const L = this.lighting;
+    const dt = this.frameDt;
+    const want = 70;
+    const pad = 160;
+    const inView = (f: { x: number; y: number }): boolean => f.x > b.x0 - pad && f.x < b.x1 + pad && f.y > b.y0 - pad && f.y < b.y1 + pad;
+    while (this.flies.length < want) this.flies.push({ x: 0, y: 0, ph: Math.random() * 100, sp: 0 });
+    for (const f of this.flies) {
+      if (!inView(f)) {
+        f.x = b.x0 + Math.random() * (b.x1 - b.x0);
+        f.y = b.y0 + Math.random() * (b.y1 - b.y0);
+        f.sp = 14 + Math.random() * 22;
+      }
+      const dir = noise1(this.time * 0.25 + f.ph, f.ph) * Math.PI * 4;
+      f.x += Math.cos(dir) * f.sp * dt;
+      f.y += Math.sin(dir) * f.sp * dt;
+      const blink = Math.max(0, Math.sin(this.time * 1.6 + f.ph * 3));
+      if (blink < 0.05) continue;
+      L.glow(ctx, f.x, f.y, 13, '#c8ff6a', 0.6 * blink * blink);
+      L.glow(ctx, f.x, f.y, 3, '#f4ffd0', 0.95 * blink);
+    }
   }
 
   private drawFloats(ctx: Ctx): void {
@@ -1054,6 +1261,11 @@ export class Renderer {
     if (this.vignette) {
       ctx.globalAlpha = 0.55 + this.darkness * 0.35;
       ctx.drawImage(this.vignette, 0, 0);
+      ctx.globalAlpha = 1;
+    }
+    if (w.cold > 0 && this.frost) {
+      ctx.globalAlpha = Math.min(1, w.cold * 1.1) * (0.75 + 0.1 * Math.sin(this.time * 2));
+      ctx.drawImage(this.frost, 0, 0);
       ctx.globalAlpha = 1;
     }
     if (w.weather === 'bloodmoon' && this.darkness > 0.3) {

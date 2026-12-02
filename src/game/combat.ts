@@ -1,4 +1,5 @@
 import { segmentCircleT, clamp } from '../core/math';
+import { isWet } from './weather';
 import { fx } from '../core/rng';
 import { PT } from '../gfx/particles';
 import type { Zombie } from './entities';
@@ -87,7 +88,7 @@ export function fireWeapon(w: World): void {
     for (let i = 0; i < 2; i++) {
       const a = ang + fx.range(-prm.spread, prm.spread);
       const crit = fx.chance(st.crit * 0.5);
-      spawnBullet(w, mx, my, a, prm.speed * fx.range(0.8, 1.1), prm.range * fx.range(0.75, 1.0), prm.dmg * dm * (blue ? 2 : 1) * (crit ? st.critDmg : 1) * (w.weather === 'rain' ? 0.75 : 1), {
+      spawnBullet(w, mx, my, a, prm.speed * fx.range(0.8, 1.1), prm.range * fx.range(0.75, 1.0), prm.dmg * dm * (blue ? 2 : 1) * (crit ? st.critDmg : 1) * (isWet(w) ? 0.75 : 1), {
         pierce: 99,
         knock: prm.knock,
         crit,
