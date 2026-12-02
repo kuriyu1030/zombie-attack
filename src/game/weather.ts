@@ -130,7 +130,9 @@ function strike(w: World, x: number, y: number, r: number): void {
   const dmg = 48 * k;
   for (const z of w.zombiesNear(x, y, r)) {
     const ang = Math.atan2(z.y - y, z.x - x);
+    const alive = !z.dead;
     w.damageZombie(z, dmg * (isBossKind(z.kind) ? 0.5 : 1), { angle: ang, knock: 260, source: 'blast', burn: 5 });
+    if (alive && z.dead) w.log.skyKills++;
   }
   const p = w.player;
   if (!p.downed) {

@@ -149,6 +149,10 @@ export interface Meta {
   /** きびしい・地獄での最高到達夜 */
   bestHard: number;
   bestHell: number;
+  /** 越えたことのある天候 */
+  weathers: string[];
+  /** 日誌に書いた日時（実績の id → ミリ秒） */
+  featAt: Record<string, number>;
 }
 
 const emptyMeta = (): Meta => ({
@@ -163,6 +167,8 @@ const emptyMeta = (): Meta => ({
   lastDiff: 0,
   bestHard: 0,
   bestHell: 0,
+  weathers: [],
+  featAt: {},
 });
 
 export function loadMeta(): Meta {

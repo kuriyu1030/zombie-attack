@@ -1,4 +1,6 @@
 import { audio } from '../audio/engine';
+import { checkFeats, type FeatAt } from './feats';
+import { FeatToasts, JournalScreen } from '../ui/journal';
 import { updateWeather } from './weather';
 import { botControls, botDay } from './bot';
 import { music } from '../audio/music';
@@ -77,6 +79,7 @@ export class Game {
   readonly day: DayUI;
   private screenLayer: HTMLElement;
   private modalLayer: HTMLElement;
+  private featToasts: FeatToasts;
   private app: HTMLElement;
 
   world: World;
@@ -122,6 +125,7 @@ export class Game {
     this.screenLayer = h('div', { class: 'screens' });
     this.modalLayer = h('div', { class: 'modals' });
     uiRoot.append(this.screenLayer, this.modalLayer);
+    this.featToasts = new FeatToasts(uiRoot);
     this.applySettings();
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -279,9 +283,18 @@ export class Game {
             ),
           ),
         records: () => this.setModal(new RecordsScreen(this.meta, () => this.setModal(null))),
+        journal: () => this.setModal(new JournalScreen(this.meta, () => this.setModal(null))),
         settings: () => this.openSettings(() => this.setModal(null)),
       }),
     );
+  }
+
+  /** 日誌（実績）を確かめ、新しく書いたものを知らせる。周回の外（野営地）では World を見ない */
+  private checkFeats(at: FeatAt): void {
+    const got = checkFeats({ at, meta: this.meta, w: at === 'camp' ? undefined : this.world, fc: this.forecast });
+    if (!got.length) return;
+    saveMeta(this.meta);
+    got.forEach((f, i) => this.featToasts.show(f, i * 0.6));
   }
 
   private spawnLurkers(): void {
@@ -334,7 +347,10 @@ export class Game {
       start: (charId, diff) => this.startNewRun(charId, diff),
       back: () => this.showTitleScreen(),
     });
-    s.onChanged = () => saveMeta(this.meta);
+    s.onChanged = () => {
+      saveMeta(this.meta);
+      this.checkFeats('camp');
+    };
     this.setScreen(s);
   }
 
@@ -375,6 +391,8 @@ export class Game {
   // ---------------------------------------------------------------- 夜
   startNight(): void {
     const w = this.world;
+    // 昼の買い物で満たしたものを書く（夜の始まりの前に）
+    if (this.mode === 'day') this.checkFeats('day');
     const fc = this.forecast ?? makeForecast(w);
     this.forecast = fc;
     this.day.close();
@@ -612,6 +630,10 @@ export class Game {
     const w = this.world;
     this.setMode('dawn');
     w.phase = 'dawn';
+    // 越えた天候を覚えて、日誌を確かめる
+    if (!this.meta.weathers.includes(w.weather)) this.meta.weathers.push(w.weather);
+    this.checkFeats('dawn');
+    saveMeta(this.meta);
     // 夜明けで天候の名残を消す（冷え・落ちかけの雷）
     w.cold = 0;
     w.strikes.length = 0;
@@ -753,6 +775,7 @@ export class Game {
     if (w.flowDirty) w.updateFlow();
     if (save && this.forecast) saveRun(w, this.forecast);
     this.day.open(w, this.forecast!);
+    this.checkFeats('day');
     if (w.night === 2) {
       window.setTimeout(() => this.mode === 'day' && this.showDayHint('build'), 600);
       window.setTimeout(() => this.mode === 'day' && this.showDayHint('shop'), 9000);
@@ -888,6 +911,7 @@ export class Game {
     r.playTime += w.run.playTime;
     r.bosses += w.run.bosses;
     r.golden += w.run.golden;
+    this.checkFeats('over');
     const hidane = hidaneEarned(w);
     this.meta.hidane += hidane;
     if (w.difficulty === 1) this.meta.bestHard = Math.max(this.meta.bestHard ?? 0, w.night);

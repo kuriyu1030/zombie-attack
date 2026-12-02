@@ -595,6 +595,19 @@ export const RECIPES = {
       chain(osc(c, 'sine', 45, 30, 0, 2.0), env(c, 0, 0.2, 1.8, 0.9), o);
     },
   },
+  jot: {
+    dur: 0.5,
+    variants: 2,
+    gain: 0.8,
+    build: (c: OAC, o: AudioNode) => {
+      // 判を押す、鈍い音と紙の音
+      chain(osc(c, 'sine', 150, 55, 0, 0.16), env(c, 0, 0.002, 0.14, 1.1), o);
+      chain(noise(c, 0, 0.08, 'brown'), filt(c, 'lowpass', 900, 0.8), env(c, 0, 0.001, 0.07, 0.9), o);
+      chain(noise(c, 0.01, 0.18), filt(c, 'bandpass', 2600, 0.9), env(c, 0.01, 0.004, 0.16, 0.22), o);
+      // 鉛筆で一筆
+      chain(noise(c, 0.16, 0.25), filt(c, 'bandpass', 4200, 2.2), env(c, 0.16, 0.05, 0.2, 0.12), o);
+    },
+  },
   thunder: {
     dur: 3.6,
     variants: 3,
