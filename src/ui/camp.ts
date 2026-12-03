@@ -2,7 +2,7 @@
 import { audio } from '../audio/engine';
 import type { SoundName } from '../audio/sfx';
 import { input } from '../core/input';
-import { DIFFICULTIES, LEGACY, SURVIVORS, buyLegacy, buySurvivor, difficultyLock, hasSurvivor, legacyLevel, type Survivor } from '../game/meta';
+import { DIFFICULTIES, LEGACY, LEGACY_GROUPS, SURVIVORS, buyLegacy, buySurvivor, difficultyLock, hasSurvivor, legacyLevel, type Survivor } from '../game/meta';
 import type { Meta } from '../game/save';
 import { makeCanvas } from '../gfx/canvas';
 import { LOOKS, drawPlayerBody } from '../gfx/sprites/player';
@@ -221,26 +221,47 @@ export class LegacyScreen implements Screen {
     const m = this.meta;
     this.purse.innerHTML = '';
     this.purse.append('手元の火種 ', hidaneMark(m.hidane));
+    // 作り直しても、見ていた所から動かないように（以前は継ぐたびに一番上へ戻っていた）
+    const top = this.list.scrollTop;
     this.list.innerHTML = '';
-    for (const l of LEGACY) {
-      const lv = legacyLevel(m, l.id);
-      const maxed = lv >= l.max;
-      const cost = maxed ? 0 : l.cost(lv);
-      const pips = h('span', { class: 'pips' }, ...Array.from({ length: l.max }, (_, i) => h('i', { class: i < lv ? 'on' : '' })));
-      const action = maxed
-        ? h('div', { class: 'shop-max', text: '継いだ' })
-        : btn(h('span', null, '継ぐ', hidaneMark(cost)), () => {
-            if (buyLegacy(m, l.id)) {
-              ui('buy', 0.8);
-              this.onChanged();
-              this.refresh();
-            } else ui('error', 0.4);
-          }, 'shop-buy' + (m.hidane < cost ? ' disabled' : ''));
-      this.list.append(h('div', { class: 'shop-row' }, h('div', { class: 'shop-info' }, h('div', { class: 'shop-name' }, l.name, l.max > 1 ? pips : null), h('div', { class: 'shop-desc', text: l.desc })), action));
+    for (const g of LEGACY_GROUPS) {
+      const items = LEGACY.filter((l) => l.group === g.id);
+      const done = items.filter((l) => legacyLevel(m, l.id) >= l.max).length;
+      this.list.append(h('div', { class: 'legacy-group' }, h('span', { text: g.name }), h('small', { text: `${done} / ${items.length}` })));
+      for (const l of items) this.row(l);
     }
+    this.list.scrollTop = top;
+  }
+
+  /** 継いだ直後（0.3秒）は次の押しを受けない（ダブルクリックで、同じ所に出る次の段まで継いでしまわないように） */
+  private buyAt = 0;
+
+  private row(l: (typeof LEGACY)[number]): void {
+    const m = this.meta;
+    const lv = legacyLevel(m, l.id);
+    const maxed = lv >= l.max;
+    const cost = maxed ? 0 : l.cost(lv);
+    const pips = h('span', { class: 'pips' }, ...Array.from({ length: l.max }, (_, i) => h('i', { class: i < lv ? 'on' : '' })));
+    const action = maxed
+      ? h('div', { class: 'shop-max', text: '継いだ' })
+      : btn(h('span', null, '継ぐ', hidaneMark(cost)), () => {
+          const now = performance.now();
+          if (now - this.buyAt < 300) return;
+          if (buyLegacy(m, l.id)) {
+            this.buyAt = now;
+            ui('buy', 0.8);
+            this.onChanged();
+            this.refresh();
+          } else ui('error', 0.4);
+        }, 'shop-buy' + (m.hidane < cost ? ' disabled' : ''));
+    this.list.append(h('div', { class: 'shop-row' }, h('div', { class: 'shop-info' }, h('div', { class: 'shop-name' }, l.name, l.max > 1 ? pips : null), h('div', { class: 'shop-desc', text: l.desc })), action));
   }
 
   update(): void {
+    // 上下に続きがあるときは、一覧の端をぼかして知らせる（スクロールバーは、Mac ではふだん見えない）
+    const l = this.list;
+    l.classList.toggle('more-above', l.scrollTop > 2);
+    l.classList.toggle('more-below', l.scrollTop + l.clientHeight < l.scrollHeight - 2);
     if (input.keyPressed('Escape') || input.keyPressed('Backspace')) this.onClose();
   }
 }

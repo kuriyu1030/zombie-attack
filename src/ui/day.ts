@@ -6,7 +6,7 @@ import { STRUCTS, STRUCT_ORDER, ZOMBIES, isBossKind, type StructId } from '../ga
 import { WEATHER_INFO, bossKindFor, dirName, type Forecast } from '../game/director';
 import type { Structure } from '../game/entities';
 import { ALL_WEAPONS, BLUEPRINTS, baseItems, blueprintCost, buyBaseItem, buyBlueprint, buyOrUpgradeWeapon, hasBlueprint, weaponOffer } from '../game/shop';
-import { buildCost, refund, repair, repairAll, repairAllCost, repairCost, sell, upgrade, upgradeCost } from '../game/structures';
+import { buildCost, refund, repair, repairAll, repairAllCost, repairCost, sell, upgrade, upgradeAll, upgradeCost, upgradePlan, type UpgradePlan } from '../game/structures';
 import { WEAPONS } from '../game/weapons';
 import type { World } from '../game/world';
 import type { Camera } from '../gfx/camera';
@@ -16,7 +16,11 @@ import { btn } from './screens';
 
 const ui = (name: SoundName, vol = 0.6, rate = 1): void => audio.play(name, { vol, rate });
 
-type Tab = 'weapon' | 'blueprint' | 'base';
+/** まとめて強化の値段: 全部上がるなら「7基 315」、足りなければ「7基のうち4基 180」 */
+const planText = (p: UpgradePlan): string =>
+  p.n === p.all ? `${p.all}基 ${yen(p.cost)}` : p.n > 0 ? `${p.all}基のうち${p.n}基 ${yen(p.cost)}` : `${p.all}基 ${yen(p.allCost)}`;
+
+type Tab = 'weapon' | 'blueprint' | 'base' | 'structs';
 
 /** パッドのボタン記号（パッドを使っているときだけ見える） */
 export const padKey = (label: string, cls = ''): HTMLElement => h('kbd', { class: 'pad-key pad-only' + (cls ? ' ' + cls : ''), text: label });
@@ -41,9 +45,10 @@ export class DayUI {
   private hold: ReturnType<typeof holdButton>;
   private shownMoney = 0;
   private toolHint: HTMLElement;
-  /** 選んだ施設の操作ボタン（パッドの X・Y から押す） */
+  /** 選んだ施設の操作ボタン（パッドの X・Y・LT から押す） */
   private popUp: HTMLElement | null = null;
   private popRepair: HTMLElement | null = null;
+  private popAll: HTMLElement | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -59,6 +64,7 @@ export class DayUI {
       ['weapon', '武器'],
       ['blueprint', '設計図'],
       ['base', '拠点'],
+      ['structs', '施設'],
     ] as [Tab, string][]) {
       const t = btn(label, () => {
         this.tab = k;
@@ -285,6 +291,48 @@ export class DayUI {
     else this.repairBtn.click();
   }
 
+  /** パッドの LT: 選んだ施設と同じ種類をまとめて強化する。何も選んでいなければ、店の「施設」を開く */
+  padUpgradeAll(): void {
+    if (this.selected) {
+      if (this.popAll) this.popAll.click();
+      else ui('error', 0.4);
+    } else if (this.tab !== 'structs') {
+      this.tab = 'structs';
+      ui('uiMove', 0.5);
+      this.refresh();
+    }
+  }
+
+  private quickAt = 0;
+  private quickOf: Structure | null = null;
+
+  /** Shift＋クリック: 小窓を開かずに一段強化する（同じ施設の二度押しは 0.25 秒あける） */
+  quickUpgrade(s: Structure): void {
+    const w = this.w;
+    if (!w || s.dead) return;
+    const now = performance.now();
+    if (s === this.quickOf && now - this.quickAt < 250) return;
+    this.quickOf = s;
+    this.quickAt = now;
+    const cost = upgradeCost(w, s);
+    if (cost > 0 && upgrade(w, s)) {
+      this.selected = s;
+      this.tool = null;
+      this.refresh();
+      return;
+    }
+    ui('error', 0.4);
+    w.juice.text(s.x, s.y - 26, cost <= 0 ? 'これ以上は上がらない' : 'コインが足りない', '#ff8a6a', 15, 0.9);
+  }
+
+  private doUpgradeAll(type: StructId | null): void {
+    const w = this.w;
+    if (!w) return;
+    const n = upgradeAll(w, type);
+    if (n > 0) this.refresh();
+    else ui('error', 0.4);
+  }
+
   select(s: Structure | null): void {
     this.selected = s;
     if (s) this.tool = null;
@@ -373,6 +421,25 @@ export class DayUI {
             }), 'shop-buy' + (w.money < cost ? ' disabled' : ''));
         this.shopBody.append(h('div', { class: 'shop-row' + (has ? ' owned' : '') }, h('div', { class: 'shop-info' }, h('div', { class: 'shop-name', text: def.name }), h('div', { class: 'shop-desc', text: def.desc })), action));
       }
+    } else if (this.tab === 'structs') {
+      const types = STRUCT_ORDER.filter((id) => w.structs.some((o) => !o.dead && o.type === id));
+      if (types.length === 0) {
+        this.shopBody.append(h('div', { class: 'shop-empty', text: 'まだ何も建てていない。下の棚から選んで置く。' }));
+      } else {
+        const all = upgradePlan(w, null);
+        this.shopBody.append(this.bulkRow('すべてを一段', `低い段から一段ずつ（${all.all}基）`, all, null, ' bulk-all'));
+        for (const id of types) {
+          const list = w.structs.filter((o) => !o.dead && o.type === id);
+          const counts = new Map<number, number>();
+          for (const o of list) counts.set(o.level, (counts.get(o.level) ?? 0) + 1);
+          const lvText = [...counts.entries()]
+            .sort((a, b) => a[0] - b[0])
+            .map(([lv, n]) => `Lv${lv}×${n}`)
+            .join('　');
+          this.shopBody.append(this.bulkRow(`${STRUCTS[id].name}　${list.length}基`, lvText, upgradePlan(w, id), id, ''));
+        }
+        this.shopBody.append(h('div', { class: 'shop-note kb-only', text: 'Shift＋クリックなら、地面の施設を小窓なしで一段強化できる。' }));
+      }
     } else {
       for (const it of baseItems(w)) {
         const action = it.blocked
@@ -402,6 +469,21 @@ export class DayUI {
       );
       this.toolHint.classList.add('on');
     } else this.toolHint.classList.remove('on');
+  }
+
+  /** 店の「施設」の一行: 名前・段の内訳・まとめて強化のボタン */
+  private bulkRow(name: string, desc: string, plan: UpgradePlan, type: StructId | null, cls: string): HTMLElement {
+    const action =
+      plan.all === 0
+        ? h('div', { class: 'shop-max', text: '最大' })
+        : btn(h('span', null, '強化', h('small', { text: yen(plan.n > 0 ? plan.cost : plan.allCost) })), this.once(() => this.doUpgradeAll(type)), 'shop-buy' + (plan.n === 0 ? ' disabled' : ''));
+    const tail = plan.all === 0 ? 'すべて最大' : plan.n === 0 ? 'コインが足りない' : plan.n < plan.all ? `いまのコインで ${plan.all}基のうち${plan.n}基まで` : '';
+    return h(
+      'div',
+      { class: 'shop-row' + cls },
+      h('div', { class: 'shop-info' }, h('div', { class: 'shop-name', text: name }), h('div', { class: 'shop-desc', text: tail ? `${desc}　${tail}` : desc })),
+      action,
+    );
   }
 
   private actAt = 0;
@@ -434,6 +516,7 @@ export class DayUI {
     const s = this.selected;
     this.popUp = null;
     this.popRepair = null;
+    this.popAll = null;
     if (!s || s.dead) {
       this.popup.classList.remove('on');
       return;
@@ -458,6 +541,13 @@ export class DayUI {
             else ui('error', 0.4);
           }), 'pop-btn' + (w.money < rep ? ' disabled' : ''))
         : null;
+    // 同じ種類が二つ以上あれば、まとめて強化（低い段から一段ずつ、払える分だけ）
+    const same = w.structs.filter((o) => !o.dead && o.type === s.type).length;
+    const plan = upgradePlan(w, s.type);
+    this.popAll =
+      same >= 2 && plan.all > 0
+        ? btn(h('span', { class: 'pop-all-in' }, h('span', null, padKey('LT'), 'まとめて強化'), h('small', { text: planText(plan) })), this.once(() => this.doUpgradeAll(s.type)), 'pop-btn pop-all' + (plan.n === 0 ? ' disabled' : ''))
+        : null;
     const hpRatio = s.type === 'mine' ? (s.armed ? 1 : 0) : s.hp / s.maxHp;
     this.popup.append(
       h('div', { class: 'pop-head' }, h('b', { text: name }), h('span', { class: 'pop-lv', text: `Lv${s.level}` })),
@@ -475,6 +565,7 @@ export class DayUI {
         }), 'pop-btn sell'),
       ),
     );
+    if (this.popAll) this.popup.append(h('div', { class: 'pop-all-row' }, this.popAll));
     if (s.builtToday) this.popup.append(h('div', { class: 'pop-note', text: '今日建てたものは全額もどる' }));
     this.popup.classList.add('on');
   }

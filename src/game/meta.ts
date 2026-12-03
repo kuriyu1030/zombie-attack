@@ -2,7 +2,7 @@
 import { CELL, CX, CY } from './constants';
 import type { Meta } from './save';
 import type { Mod } from './stats';
-import { STRUCTS } from './defs';
+import { STRUCTS, type StructId } from './defs';
 import type { WeaponId } from './weapons';
 import type { World } from './world';
 
@@ -53,24 +53,55 @@ export const SURVIVORS: Survivor[] = [
 
 export const SURVIVOR_BY_ID = new Map(SURVIVORS.map((s) => [s.id, s]));
 
+/** 継承の並びの見出し */
+export type LegacyGroup = 'body' | 'fire' | 'base' | 'plan';
+
+export const LEGACY_GROUPS: { id: LegacyGroup; name: string }[] = [
+  { id: 'body', name: '体' },
+  { id: 'fire', name: '火' },
+  { id: 'base', name: '備え' },
+  { id: 'plan', name: '設計図' },
+];
+
 export interface Legacy {
   id: string;
+  group: LegacyGroup;
   name: string;
   desc: string;
   max: number;
   cost: (lv: number) => number;
 }
 
+/** 最初から設計図を持って始められる施設（継承の id は bp_ + 施設） */
+const PLAN_COST: [StructId, number][] = [
+  ['mine', 15],
+  ['wire', 20],
+  ['flood', 15],
+  ['lantern', 25],
+  ['hibuki', 25],
+  ['bench', 25],
+  ['tesla', 35],
+  ['mortar', 40],
+];
+
 export const LEGACY: Legacy[] = [
-  { id: 'funds', name: '蓄え', desc: '初めの所持金 +60', max: 5, cost: (lv) => 6 + lv * 6 },
-  { id: 'wood', name: '乾いた薪の山', desc: '篝火の最大火力 +15', max: 4, cost: (lv) => 8 + lv * 8 },
-  { id: 'scar', name: '古傷', desc: '最大HP +10', max: 4, cost: (lv) => 8 + lv * 8 },
-  { id: 'dawn', name: '早起き', desc: '夜明けの報酬 +15%', max: 3, cost: (lv) => 15 + lv * 15 },
-  { id: 'luck', name: 'お守り', desc: '運 +1（籤とカードに効く）', max: 3, cost: (lv) => 20 + lv * 20 },
-  { id: 'reroll', name: '目利きの勘', desc: 'カードの引き直しが、毎晩一度ただになる', max: 1, cost: () => 40 },
-  { id: 'bp_mine', name: '地雷の設計図', desc: '地雷を最初から置ける', max: 1, cost: () => 15 },
-  { id: 'bp_wire', name: '有刺鉄線の設計図', desc: '有刺鉄線を最初から置ける', max: 1, cost: () => 20 },
-  { id: 'grenade', name: '手榴弾の心得', desc: '手榴弾を最初から持っている', max: 1, cost: () => 35 },
+  { id: 'scar', group: 'body', name: '古傷', desc: '最大HP +10', max: 4, cost: (lv) => 8 + lv * 8 },
+  { id: 'walk', group: 'body', name: '山歩き', desc: '移動速度 +4%', max: 3, cost: (lv) => 10 + lv * 10 },
+  { id: 'arm', group: 'body', name: '腕の覚え', desc: '攻撃 +5%', max: 3, cost: (lv) => 15 + lv * 15 },
+  { id: 'loader', group: 'body', name: '弾込めの癖', desc: '装填の速さ +10%', max: 3, cost: (lv) => 10 + lv * 10 },
+  { id: 'partner', group: 'body', name: '使い込んだ相棒', desc: '最初の武器が一段強い', max: 2, cost: (lv) => 20 + lv * 20 },
+  { id: 'grenade', group: 'body', name: '手榴弾の心得', desc: '手榴弾を最初から持っている', max: 1, cost: () => 35 },
+  { id: 'wood', group: 'fire', name: '乾いた薪の山', desc: '篝火の最大火力 +15', max: 4, cost: (lv) => 8 + lv * 8 },
+  { id: 'keeper', group: 'fire', name: '火の番', desc: '夜明けに戻る篝火の火力 +10%', max: 2, cost: (lv) => 15 + lv * 15 },
+  { id: 'ember', group: 'fire', name: '残り火', desc: '篝火が消えても、一度だけ燃え直す', max: 1, cost: () => 90 },
+  { id: 'funds', group: 'base', name: '蓄え', desc: '初めの所持金 +60', max: 5, cost: (lv) => 6 + lv * 6 },
+  { id: 'dawn', group: 'base', name: '早起き', desc: '夜明けの報酬 +15%', max: 3, cost: (lv) => 15 + lv * 15 },
+  { id: 'pocket', group: 'base', name: '拾い癖', desc: 'コインを引き寄せる範囲 +30', max: 3, cost: (lv) => 8 + lv * 8 },
+  { id: 'carpenter', group: 'base', name: '大工の手ほどき', desc: '建設と強化の費用 -5%', max: 3, cost: (lv) => 15 + lv * 15 },
+  { id: 'care', group: 'base', name: '手入れの習い', desc: '夜明けに施設の耐久が 8% 戻る', max: 3, cost: (lv) => 12 + lv * 12 },
+  { id: 'luck', group: 'base', name: 'お守り', desc: '運 +1（籤とカードに効く）', max: 3, cost: (lv) => 20 + lv * 20 },
+  { id: 'reroll', group: 'base', name: '目利きの勘', desc: 'カードの引き直しが、毎晩一度ただになる', max: 1, cost: () => 40 },
+  ...PLAN_COST.map(([id, c]): Legacy => ({ id: 'bp_' + id, group: 'plan', name: `${STRUCTS[id].name}の設計図`, desc: `${STRUCTS[id].name}を最初から置ける`, max: 1, cost: () => c })),
 ];
 
 export interface Difficulty {
@@ -121,8 +152,14 @@ export function hasSurvivor(meta: Meta, id: string): boolean {
   return id === 'haruto' || meta.survivors.includes(id);
 }
 
+const LEGACY_BY_ID = new Map(LEGACY.map((l) => [l.id, l]));
+
+/** 継いだ段（壊れた値・上限を超えた値は、0 から上限の間に収める） */
 export function legacyLevel(meta: Meta, id: string): number {
-  return meta.legacy[id] ?? 0;
+  const v = meta.legacy[id];
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 0;
+  const l = LEGACY_BY_ID.get(id);
+  return Math.max(0, Math.min(l ? l.max : 0, Math.floor(v)));
 }
 
 /** 火種を払って継承を一段上げる */
@@ -157,15 +194,27 @@ export function applyRunStart(w: World, meta: Meta, charId: string, difficulty: 
   if (lv('scar')) mods.push({ stat: 'maxHp', add: 10 * lv('scar') });
   if (lv('dawn')) mods.push({ stat: 'dawnBonus', mul: 0.15 * lv('dawn') });
   if (lv('luck')) mods.push({ stat: 'luck', add: lv('luck') });
+  if (lv('walk')) mods.push({ stat: 'moveSpeed', mul: 0.04 * lv('walk') });
+  if (lv('arm')) mods.push({ stat: 'damage', mul: 0.05 * lv('arm') });
+  if (lv('loader')) mods.push({ stat: 'reload', mul: 0.1 * lv('loader') });
+  if (lv('keeper')) mods.push({ stat: 'fireHeal', add: 0.1 * lv('keeper') });
+  if (lv('ember')) mods.push({ stat: 'phoenix', add: 1 });
+  if (lv('pocket')) mods.push({ stat: 'magnet', add: 30 * lv('pocket') });
+  if (lv('carpenter')) mods.push({ stat: 'buildCost', mul: -0.05 * lv('carpenter') });
+  if (lv('care')) mods.push({ stat: 'autoRepair', add: 0.08 * lv('care') });
   if (mods.length) w.addMods(mods);
   w.money += 60 * lv('funds');
   if (lv('reroll')) w.perks.freeReroll = 1;
-  if (lv('bp_mine') && STRUCTS.mine.blueprint > 0) w.unlocked.add('bp:mine');
-  if (lv('bp_wire') && STRUCTS.wire.blueprint > 0) w.unlocked.add('bp:wire');
+  for (const [id] of PLAN_COST) if (lv('bp_' + id) && STRUCTS[id].blueprint > 0) w.unlocked.add('bp:' + id);
   if (lv('grenade')) w.unlocked.add('ab:grenade');
   if (s.weapon) {
     w.addWeapon(s.weapon);
     w.player.weapon = w.weapons.length - 1;
+  }
+  // 使い込んだ相棒: 手に持って始める武器が一段（二段）強い
+  if (lv('partner')) {
+    const held = w.weapons[w.player.weapon];
+    if (held) held.level = Math.min(3, held.level + lv('partner'));
   }
   if (s.id === 'minami') {
     const cx = Math.floor(CX / CELL) + 2;

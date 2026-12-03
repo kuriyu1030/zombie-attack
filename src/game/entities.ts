@@ -173,6 +173,8 @@ export class Coin {
   dead = false;
   /** 吸い込み中 */
   homing = false;
+  /** 吸い込み始めてからの時間（速さと曲がる強さはこれで上げる） */
+  homeT = 0;
   spin = Math.random() * 6;
 }
 

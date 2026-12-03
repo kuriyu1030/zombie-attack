@@ -82,6 +82,8 @@ export class Input {
   mouseInside = false;
   readonly mouseDown = [false, false, false];
   private mousePressed = [false, false, false];
+  /** 左ボタンを押した瞬間に Shift を押していたか（押してから次の更新までに Shift を離しても、押した瞬間の状態で数える） */
+  pressShift = false;
   private mouseReleased = [false, false, false];
   wheel = 0;
   lastDevice: 'kbm' | 'pad' = 'kbm';
@@ -142,12 +144,15 @@ export class Input {
       if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) this.lastDevice = 'kbm';
       // 新しく押したことにするのは、キャンバスの上で別のボタンを押している最中だけ
       // （画面のボタンの上で押してから地面へ引きずってきたものは、地面のクリックにしない）
-      this.syncButtons(e.buttons, e.target === el && (this.mouseDown[0] || this.mouseDown[1] || this.mouseDown[2]));
+      this.syncButtons(e.buttons, e.target === el && (this.mouseDown[0] || this.mouseDown[1] || this.mouseDown[2]), e.shiftKey);
     });
     el.addEventListener('pointerdown', (e) => {
-      this.syncButtons(e.buttons, true);
+      this.syncButtons(e.buttons, true, e.shiftKey);
       // buttons を持たない環境の念のため
-      if (e.button >= 0 && e.button <= 2 && !this.mouseDown[e.button]) this.setButton(e.button, true);
+      if (e.button >= 0 && e.button <= 2 && !this.mouseDown[e.button]) {
+        this.setButton(e.button, true);
+        if (e.button === 0) this.pressShift = e.shiftKey;
+      }
       this.lastDevice = 'kbm';
     });
     window.addEventListener('pointerup', (e) => {
@@ -168,12 +173,14 @@ export class Input {
   }
 
   /** buttons のビット（1:左 2:右 4:中）を、0:左 1:中 2:右 の並びに直して反映する。押した瞬間はキャンバスの上だけで数える */
-  private syncButtons(buttons: number, allowPress: boolean): void {
+  private syncButtons(buttons: number, allowPress: boolean, shift = false): void {
     const masks = [1, 4, 2];
     for (let b = 0; b < 3; b++) {
       const down = (buttons & masks[b]) !== 0;
-      if (down && !this.mouseDown[b] && allowPress) this.setButton(b, true);
-      else if (!down && this.mouseDown[b]) this.setButton(b, false);
+      if (down && !this.mouseDown[b] && allowPress) {
+        this.setButton(b, true);
+        if (b === 0) this.pressShift = shift;
+      } else if (!down && this.mouseDown[b]) this.setButton(b, false);
     }
   }
 
@@ -307,6 +314,7 @@ export class Input {
   /** パッドから押したことにする（昼の指先でのクリックと、B の「もどる」） */
   pressMouse(btn: number): void {
     this.mousePressed[btn] = true;
+    if (btn === 0) this.pressShift = false;
   }
 
   pressKey(code: string): void {
