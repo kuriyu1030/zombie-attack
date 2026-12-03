@@ -2752,6 +2752,27 @@ input[type='range']::-moz-range-thumb {
   color: var(--gold);
 }
 
+.shop-empty {
+  padding: 18px 2px;
+  font-family: var(--f-hand);
+  font-size: 14px;
+  color: var(--bone-2);
+}
+
+.shop-note {
+  padding: 8px 0 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--bone-3);
+}
+
+/* 店の「施設」: いちばん上の「すべてを一段」は、紙を一枚敷いたように少しだけ明るく */
+.shop-row.bulk-all {
+  margin: 4px -12px 2px;
+  padding: 10px 12px;
+  background: rgba(255, 154, 60, 0.07);
+}
+
 .shop-max {
   flex: none;
   font-weight: 700;
@@ -2974,6 +2995,31 @@ input[type='range']::-moz-range-thumb {
   font-size: 12px;
   color: var(--bone-3);
   border: 1px solid var(--line);
+}
+
+/* まとめて強化: 小窓のいちばん下に、横いっぱいで */
+.pop-all-row {
+  margin-top: 6px;
+  display: flex;
+}
+
+.pop-btn.pop-all {
+  flex: 1;
+  padding: 6px 10px;
+}
+
+.pop-btn.pop-all > .pop-all-in {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.pop-btn.pop-all > .pop-all-in > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .pop-note {
@@ -3400,10 +3446,58 @@ input[type='range']::-moz-range-thumb {
   padding-right: 6px;
   scrollbar-width: thin;
   scrollbar-color: rgba(233, 225, 207, 0.25) transparent;
+  /* 選んだ行を見える所へ送るとき、ぼかした端にかからないように */
+  scroll-padding: 28px 0 52px;
+}
+
+/* 続きがある側の端を、紙が奥へ続くようにぼかす */
+.legacy-list.more-below {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 52px), rgba(0, 0, 0, 0.12));
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 52px), rgba(0, 0, 0, 0.12));
+}
+
+.legacy-list.more-above {
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.12), #000 28px);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.12), #000 28px);
+}
+
+.legacy-list.more-above.more-below {
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.12), #000 28px, #000 calc(100% - 52px), rgba(0, 0, 0, 0.12));
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.12), #000 28px, #000 calc(100% - 52px), rgba(0, 0, 0, 0.12));
 }
 
 .legacy-list .shop-row {
   padding: 7px 0;
+}
+
+/* 継承の見出し（体・火・備え・設計図）。札の束を分ける紙の帯のように */
+.legacy-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 14px 0 2px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(233, 225, 207, 0.32);
+  font-family: var(--f-head);
+  font-size: 15px;
+  letter-spacing: 0.3em;
+  color: var(--ember);
+}
+
+.legacy-group:first-child {
+  margin-top: 2px;
+}
+
+.legacy-group small {
+  margin-left: auto;
+  font-family: var(--f-body);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  color: var(--bone-2);
+}
+
+.legacy-group + .shop-row {
+  border-top: none;
 }
 
 /* 建設の棚: ふだんは画面の真ん中。長くなったら、夜を迎えるボタンを避けて左へ寄る */

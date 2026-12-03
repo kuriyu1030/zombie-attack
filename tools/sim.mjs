@@ -138,12 +138,15 @@ async function main() {
       await page.waitForFunction(() => !!window.__kgr, { timeout: 30000 });
       await page.evaluate((v) => (window.__simAllStructs = v), !!process.env.ALL_STRUCTS);
       await page.evaluate((v) => (window.__simWeather = v), process.env.WEATHER ?? '');
-      await page.evaluate((startNight, charId, diff, legacyMax) => {
+      await page.evaluate(async (startNight, charId, diff, legacyMax) => {
         const k = window.__kgr;
         k.loop.stop();
         k.game.bot = true;
-        // 継承の上限（src/game/meta.ts の LEGACY と合わせる）
-        if (legacyMax) Object.assign(k.game.meta.legacy, { funds: 5, wood: 4, scar: 4, dawn: 3, luck: 3, reroll: 1, bp_mine: 1, bp_wire: 1, grenade: 1 });
+        // 継承を上げきる（上限は src/game/meta.ts の LEGACY から読む）
+        if (legacyMax) {
+          const { LEGACY } = await import('/src/game/meta.ts');
+          for (const l of LEGACY) k.game.meta.legacy[l.id] = l.max;
+        }
         k.game.startNewRun(charId || 'haruto', diff);
         if (startNight > 1) {
           const w = k.world();

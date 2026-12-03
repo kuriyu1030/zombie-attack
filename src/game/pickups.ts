@@ -22,6 +22,17 @@ function collectCoin(w: World, c: Coin): void {
   if (fx.chance(0.5)) w.juice.particles.spawn(PT.GOLD, c.x, c.y, fx.range(-40, 40), fx.range(-80, -20), 0.35, 2.5, { drag: 4 });
 }
 
+/** (x, y) から (x+sx, y+sy) へ動くあいだに、(px, py) から r の内側を通るか */
+function passesWithin(x: number, y: number, sx: number, sy: number, px: number, py: number, r: number): boolean {
+  const l2 = sx * sx + sy * sy;
+  if (l2 <= 0) return false;
+  let t = ((px - x) * sx + (py - y) * sy) / l2;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const qx = x + sx * t - px;
+  const qy = y + sy * t - py;
+  return qx * qx + qy * qy < r * r;
+}
+
 /** コイン・回復・死体の更新。vacuum が true なら全部吸い寄せる（夜明け） */
 export function updatePickups(w: World, dt: number, vacuum: boolean): void {
   const p = w.player;
@@ -46,12 +57,22 @@ export function updatePickups(w: World, dt: number, vacuum: boolean): void {
     const dx = p.x - c.x;
     const dy = p.y - c.y;
     const d = Math.hypot(dx, dy) || 1;
-    if (!c.homing && c.age > 0.3 && (vacuum || (!p.downed && d < mag))) c.homing = true;
+    if (!c.homing && c.age > 0.3 && (vacuum || (!p.downed && d < mag))) {
+      c.homing = true;
+      c.homeT = 0;
+    }
     if (c.homing) {
-      const sp = vacuum ? 700 + c.age * 500 : 380 + c.age * 260;
-      c.vx = damp(c.vx, (dx / d) * sp, vacuum ? 6 : 12, dt);
-      c.vy = damp(c.vy, (dy / d) * sp, vacuum ? 6 : 12, dt);
-      if (d < p.r + 10) {
+      // 速さと曲がる強さは、吸い込み始めてからの時間で上げる。
+      // 以前は落ちてからの時間で上げていたので、長く転がっていたコインほど 1万px/秒を超え、
+      // プレイヤーを通り過ぎては戻り、拾われないまま周りを飛び回って残像のように見えていた
+      c.homeT += dt;
+      const sp = vacuum ? Math.min(1800, 600 + c.homeT * 1400) : Math.min(1200, 380 + c.homeT * 900);
+      const turn = (vacuum ? 6 : 12) + c.homeT * 18;
+      c.vx = damp(c.vx, (dx / d) * sp, turn, dt);
+      c.vy = damp(c.vy, (dy / d) * sp, turn, dt);
+      // このステップの通り道で判定する（速いコインがすり抜けないように）。長く追いかけても届かないものは、そこで拾う
+      const reach = p.r + 10;
+      if (d < reach || passesWithin(c.x, c.y, c.vx * dt, c.vy * dt, p.x, p.y, reach) || c.homeT > (vacuum ? 2.5 : 4)) {
         collectCoin(w, c);
       }
     } else {
@@ -130,6 +151,9 @@ export function burnAway(w: World, delayMax: number): void {
 export function updateBurning(w: World, dt: number): void {
   for (const z of w.zombies) {
     if (z.dead) continue;
+    // 夜明けのゾンビは動かない。前の位置を今の位置にそろえる（夜の最後の一歩との間を補間して、二重に見えないように）
+    z.px = z.x;
+    z.py = z.y;
     z.fleeT += dt;
     z.flash = Math.sin(z.fleeT * 30) > 0.6 ? 0.02 : 0;
     if (fx.chance(dt * 18)) {

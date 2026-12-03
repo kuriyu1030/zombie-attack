@@ -115,6 +115,8 @@ export class TitleScreen implements Screen {
     hasSave: { night: number } | null,
     meta: Meta,
     cb: { start: () => void; resume: () => void; legacy: () => void; records: () => void; journal: () => void; settings: () => void },
+    /** 作り直したときに選んでおく項目（継ぐ画面から戻ったとき、選ぶ位置が「はじめから」へ飛ばないように） */
+    focus: 'legacy' | null = null,
   ) {
     const items: HTMLElement[] = [];
     const add = (label: string, sub: string, fn: () => void, cls = ''): void => {
@@ -144,11 +146,13 @@ export class TitleScreen implements Screen {
       this.askNav = new MenuNav(() => [no, yes], { horizontal: true });
     }
     if (meta.records.runs > 0) add('火種の継承', `火種 ${yen(meta.hidane)}`, cb.legacy);
+    const legacyAt = meta.records.runs > 0 ? items.length - 1 : -1;
     add('記録', '', cb.records);
     if (meta.records.runs > 0 || meta.achievements.length > 0) add('山の日誌', `${meta.achievements.filter((id) => FEAT_BY_ID.has(id)).length} ／ ${FEATS.length}`, cb.journal);
     add('設定', '', cb.settings);
     this.menu = h('div', { class: 'title-menu' }, ...items);
     this.nav = new MenuNav(() => items);
+    if (focus === 'legacy' && legacyAt >= 0) this.nav.idx = legacyAt;
     const best = meta.records.bestNight;
     // パッドのボタンでは、ブラウザが音を鳴らし始めさせない
     this.cue = h('div', { class: 'sound-cue' }, h('span', { class: 'kb-only', text: 'どこかを押すと、音が鳴る。' }), h('span', { class: 'pad-only', text: '音は、一度クリックかキーを押すと鳴る。' }));

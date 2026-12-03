@@ -38,6 +38,7 @@ export interface Stats {
   killCoin: number; // 撃破コインの倍率（金運とは別枠）
   grenadeMax: number; // 手榴弾の所持数
   turretRate: number; // タレット連射の倍率
+  fireHeal: number; // 夜明けに戻る篝火の火力の加算（割合）
 }
 
 export type StatKey = keyof Stats;
@@ -82,6 +83,7 @@ export function baseStats(): Stats {
     killCoin: 1,
     grenadeMax: 0,
     turretRate: 1,
+    fireHeal: 0,
   };
 }
 

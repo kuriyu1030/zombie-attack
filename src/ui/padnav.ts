@@ -14,6 +14,22 @@ const visible = (el: HTMLElement): boolean => {
 
 const center = (r: DOMRect): { x: number; y: number } => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
 
+/** 描かれているか（画面の外でも、スクロールで隠れていてもよい） */
+const rendered = (el: HTMLElement): boolean => {
+  if (el.getClientRects().length === 0) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 2 && r.height > 2;
+};
+
+/** いちばん近い、縦にスクロールできる箱（なければ null） */
+const scrollBox = (el: HTMLElement, root: HTMLElement): HTMLElement | null => {
+  for (let p = el.parentElement; p && p !== root.parentElement; p = p.parentElement) {
+    const oy = getComputedStyle(p).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && p.scrollHeight > p.clientHeight + 1) return p;
+  }
+  return null;
+};
+
 export class PadNav {
   private ring: HTMLElement;
   private cur: HTMLElement | null = null;
@@ -53,7 +69,12 @@ export class PadNav {
         this.nudge(this.cur, d === 'right' ? 1 : -1);
         continue;
       }
-      const n = this.toward(items, this.cur, d);
+      // スクロールする一覧の中にいるときは、まず同じ一覧の中で探す（隠れている行も、選べば見える所までスクロールする）。
+      // 以前は画面に見えているものだけで探したので、一覧の下の方へ行く前に、下の「もどる」へ飛んでいた
+      const box = scrollBox(this.cur, root);
+      let n: HTMLElement | null = null;
+      if (box) n = this.toward([...box.querySelectorAll<HTMLElement>(SEL)].filter(rendered), this.cur, d);
+      if (!n) n = this.toward(items, this.cur, d);
       if (n) {
         this.setCur(n);
         audio.play('uiMove', { vol: 0.25 });

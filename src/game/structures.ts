@@ -341,7 +341,8 @@ export function upgradeCost(w: World, s: Structure): number {
   return Math.round(lv.up * w.stats.buildCost * (w.charId === 'genzo' ? 0.8 : 1));
 }
 
-export function upgrade(w: World, s: Structure): boolean {
+/** quiet: まとめて強化のとき。音は呼んだ側で一度だけ鳴らし、上がった段を施設の上に出す */
+export function upgrade(w: World, s: Structure, quiet = false): boolean {
   const cost = upgradeCost(w, s);
   if (cost <= 0 || w.money < cost) return false;
   w.money -= cost;
@@ -352,9 +353,55 @@ export function upgrade(w: World, s: Structure): boolean {
   // 強化すると、建て直したのと同じく満タンになる（以前は 99.9% で止まり、直す必要があるように見えていた）
   s.hp = s.maxHp;
   w.flowDirty = true;
-  w.juice.sound('upgrade', s.x, s.y, 0.9);
-  w.juice.sparkle(s.x, s.y, 14);
+  if (quiet) {
+    w.juice.sparkle(s.x, s.y, 8);
+    w.juice.text(s.x, s.y - 26, `Lv${s.level}`, '#ffd27a', 15, 0.9);
+  } else {
+    w.juice.sound('upgrade', s.x, s.y, 0.9);
+    w.juice.sparkle(s.x, s.y, 14);
+  }
   return true;
+}
+
+/** まとめて強化で上げる並び: まだ上げられるものを、低い段から（同じ段なら安いものから）。type が null ならすべての種類 */
+export function upgradeTargets(w: World, type: StructId | null): Structure[] {
+  return w.structs
+    .filter((s) => !s.dead && (type === null || s.type === type) && upgradeCost(w, s) > 0)
+    .sort((a, b) => a.level - b.level || upgradeCost(w, a) - upgradeCost(w, b));
+}
+
+export interface UpgradePlan {
+  /** まだ上げられるものの数と、すべて一段ずつ上げたときの費用 */
+  all: number;
+  allCost: number;
+  /** いまの所持金で、低い段から上げていくと上がる数と費用 */
+  n: number;
+  cost: number;
+}
+
+/** まとめて強化を押したら何が起きるか（押す前に見せる） */
+export function upgradePlan(w: World, type: StructId | null): UpgradePlan {
+  const plan: UpgradePlan = { all: 0, allCost: 0, n: 0, cost: 0 };
+  let money = w.money;
+  for (const s of upgradeTargets(w, type)) {
+    const c = upgradeCost(w, s);
+    plan.all++;
+    plan.allCost += c;
+    if (c <= money) {
+      money -= c;
+      plan.n++;
+      plan.cost += c;
+    }
+  }
+  return plan;
+}
+
+/** まとめて強化: 低い段から一段ずつ、払える分だけ上げる。上げた数を返す */
+export function upgradeAll(w: World, type: StructId | null): number {
+  let n = 0;
+  for (const s of upgradeTargets(w, type)) if (upgrade(w, s, true)) n++;
+  if (n > 0) w.juice.sound('upgrade', undefined, undefined, 0.9);
+  return n;
 }
 
 /** 撤去したときに戻る額（その日に建てたものは全額） */

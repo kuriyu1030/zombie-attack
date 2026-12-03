@@ -56,6 +56,7 @@ const PAD_HINTS: Record<string, string> = {
   move: '左スティックで動く。右スティックで狙い、RT で撃つ。',
   dash: 'LT か A でダッシュ。踏み込む一瞬は、何にも当たらない。',
   build: 'LB・RB で柵を選び、A で地面に置く。',
+  bulk: '施設を選んで LT を押すと、同じ種類をまとめて強化できる。何も選ばずに LT なら、店の「施設」が開く。',
   start: '支度ができたら、RT を長押しして夜を迎える。',
   grenade: 'Y で手榴弾を投げる。',
 };
@@ -67,6 +68,7 @@ const HINTS: Record<string, string> = {
   build: '下の棚から柵を選び、地面をクリックして置く。',
   shop: '右の棚で武器を買い、鍛えられる。',
   start: '支度ができたら、右下の「夜を迎える」を長押し。',
+  bulk: '同じ施設は、小窓の「まとめて強化」か、店の「施設」でいっぺんに上げられる。Shift＋クリックなら小窓を開かずに強化。',
   grenade: '右クリックか G で手榴弾を投げる。',
   'new:runner': '走る者。脆いが、速い。',
   'new:bloater': '膨れ。倒すと酸が飛び散る。火と柵から離して仕留めろ。',
@@ -301,7 +303,7 @@ export class Game {
     this.setMode('title');
   }
 
-  private showTitleScreen(): void {
+  private showTitleScreen(focus: 'legacy' | null = null): void {
     const save = loadRun();
     this.setScreen(
       new TitleScreen(save ? { night: save.night } : null, this.meta, {
@@ -314,14 +316,15 @@ export class Game {
               () => saveMeta(this.meta),
               () => {
                 this.setModal(null);
-                this.showTitleScreen();
+                // 火種の数を書き直すために作り直す。選んでいた「火種の継承」はそのまま
+                this.showTitleScreen('legacy');
               },
             ),
           ),
         records: () => this.setModal(new RecordsScreen(this.meta, () => this.setModal(null))),
         journal: () => this.setModal(new JournalScreen(this.meta, () => this.setModal(null))),
         settings: () => this.openSettings(() => this.setModal(null)),
-      }),
+      }, focus),
     );
   }
 
@@ -864,7 +867,7 @@ export class Game {
     const rewards = dawnRewards(w);
     for (const r of rewards) w.money += r.value;
     const fireAtDawn = w.fireRatio();
-    w.fire.hp = Math.min(w.fire.max, w.fire.hp + w.fire.max * (w.charId === 'yuki' ? 0.35 : 0.15));
+    w.fire.hp = Math.min(w.fire.max, w.fire.hp + w.fire.max * ((w.charId === 'yuki' ? 0.35 : 0.15) + w.stats.fireHeal));
     autoRepair(w, w.stats.autoRepair);
     this.meta.records.totalNights++;
     saveMeta(this.meta);
@@ -954,6 +957,8 @@ export class Game {
             { key: 'start', at: 18 },
           ]
         : [];
+    // 同じ施設が三つ以上並んだら、まとめて強化を一度だけ教える
+    if (w.night > 2 && STRUCT_ORDER.some((id) => w.structs.filter((o) => !o.dead && o.type === id).length >= 3)) this.dayHints.push({ key: 'bulk', at: 1.2 });
   }
 
   private showDayHint(key: string): void {
@@ -1004,6 +1009,7 @@ export class Game {
     if (input.padTap(4) || input.keyPressed('KeyQ')) this.day.cycleTool(-1);
     if (input.padTap(2)) this.day.padUpgrade();
     if (input.padTap(3)) this.day.padRepair();
+    if (input.padTap(6)) this.day.padUpgradeAll();
     if (input.padTap(9)) {
       this.pause();
       return;
@@ -1045,8 +1051,13 @@ export class Game {
       this.renderer.ghost = null;
       if (input.mouseWasPressed(0)) {
         const s = w.structAt(cx, cy);
-        this.day.select(s && !s.dead ? s : null);
-        if (s) audio.play('uiMove', { vol: 0.4 });
+        if (s && !s.dead && input.pressShift) {
+          // Shift＋クリック: 小窓を開かずに一段強化
+          this.day.quickUpgrade(s);
+        } else {
+          this.day.select(s && !s.dead ? s : null);
+          if (s) audio.play('uiMove', { vol: 0.4 });
+        }
       }
     }
     this.renderer.selected = this.day.selected;
@@ -1237,6 +1248,12 @@ export class Game {
         // 帳簿・籤・カード・終わりの画面の背景
         if (this.mode === 'milestone' || this.mode === 'results' || this.mode === 'slot' || this.mode === 'cards') this.world.run.playTime += dt;
         this.world.time += dt;
+        {
+          // ここではプレイヤーを動かさない。夜明けに走っていた最後の一歩との間を補間して、ぶれて二重に見えないようにそろえる
+          const p = this.world.player;
+          p.px = p.x;
+          p.py = p.y;
+        }
         updatePickups(this.world, dt, true);
         this.cam.follow(this.world.player.x, this.world.player.y - 40, dt, 2);
         break;
