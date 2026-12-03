@@ -605,6 +605,67 @@ kbd {
   fill: var(--ember);
 }
 
+/* 早送りの札: 夜の進みの弧の右端（日の点）のとなり。夜の間だけ押せる */
+.hud-speed {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 58px;
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+[data-mode='night'] .hud.on .hud-speed {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.hud-speed .spd {
+  position: relative;
+  padding: 3px 6px 5px;
+  font-family: var(--f-head);
+  font-size: 15px;
+  line-height: 1;
+  color: var(--bone-3);
+  text-shadow: 0 2px 0 #000;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.hud-speed .spd small {
+  margin-right: 1px;
+  font-size: 10px;
+}
+
+.hud-speed .spd:hover {
+  color: var(--bone);
+}
+
+.hud-speed .spd.on {
+  color: var(--ember);
+}
+
+/* 選んでいる速さの下に、短い火の色の線 */
+.hud-speed .spd.on::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  background: var(--ember);
+  box-shadow: 0 0 6px rgba(255, 154, 60, 0.7);
+}
+
+.hud-speed .spd-key {
+  margin-left: 4px;
+  padding: 1px 4px;
+  font-size: 9px;
+  opacity: 0.7;
+}
+
 .hud.blood .moon-arc .moon {
   fill: #ff4a3a;
   filter: drop-shadow(0 0 8px rgba(255, 60, 40, 0.9));
