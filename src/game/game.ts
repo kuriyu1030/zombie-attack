@@ -19,7 +19,7 @@ import { PT, Particles } from '../gfx/particles';
 import { Renderer } from '../gfx/render';
 import { DayUI } from '../ui/day';
 import { fitHeight, h, kanji } from '../ui/dom';
-import { Hud } from '../ui/hud';
+import { Hud, SPEEDS, type GameSpeed } from '../ui/hud';
 import {
   CardsScreen,
   ClearScreen,
@@ -49,6 +49,11 @@ import { World } from './world';
 import { DIFFICULTIES, MILESTONES, applyRunStart, clearBonus, difficultyLock, finalNight, hidaneEarned, type Milestone } from './meta';
 import { LegacyScreen, SurvivorScreen } from '../ui/camp';
 
+/** 早送りのあいだの画面の揺れの強さ（揺れの細かさも速さの分だけ上がるので、ぶれて見えないように弱める） */
+const SHAKE_AT: Record<GameSpeed, number> = { 1: 1, 2: 0.6, 4: 0.35 };
+/** 早送りのあいだの効果音の大きさ（測ると平均が ×2 で約 +2dB、×4 で約 +4dB 上がるので、その分を下げる） */
+const SFX_AT: Record<GameSpeed, number> = { 1: 1, 2: 0.79, 4: 0.67 };
+
 type Mode = 'boot' | 'title' | 'night' | 'dawn' | 'milestone' | 'results' | 'slot' | 'cards' | 'day' | 'fall' | 'gameover' | 'clear';
 
 /** パッドを使っているときの案内（無いものは HINTS と同じ） */
@@ -59,6 +64,7 @@ const PAD_HINTS: Record<string, string> = {
   bulk: '施設を選んで LT を押すと、同じ種類をまとめて強化できる。何も選ばずに LT なら、店の「施設」が開く。',
   start: '支度ができたら、RT を長押しして夜を迎える。',
   grenade: 'Y で手榴弾を投げる。',
+  speed: 'BACK を押すと、夜が2倍・4倍の速さで進む。施設に任せる夜に。',
 };
 
 const HINTS: Record<string, string> = {
@@ -70,6 +76,7 @@ const HINTS: Record<string, string> = {
   start: '支度ができたら、右下の「夜を迎える」を長押し。',
   bulk: '同じ施設は、小窓の「まとめて強化」か、店の「施設」でいっぺんに上げられる。Shift＋クリックなら小窓を開かずに強化。',
   grenade: '右クリックか G で手榴弾を投げる。',
+  speed: '上の「×2」「×4」か F キーで、夜を早く進められる。施設に任せる夜に。',
   'new:runner': '走る者。脆いが、速い。',
   'new:bloater': '膨れ。倒すと酸が飛び散る。火と柵から離して仕留めろ。',
   'new:spitter': '吐く者。喉が光ったら、横へ動け。',
@@ -114,6 +121,8 @@ export class Game {
   private slowmo = 1;
   private pan = { x: 0, y: 0 };
   private heartbeatT = 0;
+  /** 選んでいる夜の速さ（早送り）。周回の中では夜をまたいで続き、新しく始めるか続きから戻ると等速に */
+  private speedSel: GameSpeed = 1;
   private hintQueue: { key: string; at: number }[] = [];
   private titleT = 0;
   private slowFrames = 0;
@@ -151,6 +160,7 @@ export class Game {
     const ground = new Ground(this.world.map, this.groundScale);
     this.renderer = new Renderer(this.canvas, this.cam, this.lighting, ground, this.decals, this.particles, this.juice);
     this.hud = new Hud(uiRoot);
+    this.hud.onSpeed = (v) => this.setSpeed(v);
     this.day = new DayUI(uiRoot, () => this.startNight());
     this.screenLayer = h('div', { class: 'screens' });
     this.modalLayer = h('div', { class: 'modals' });
@@ -367,6 +377,8 @@ export class Game {
   // ---------------------------------------------------------------- 開始
   /** 新しいワールドに切り替える（同じシードなら地面の絵は使い回す） */
   private switchWorld(seed: number): void {
+    this.speedSel = 1;
+    this.hud.setSpeed(1);
     const keepGround = seed === this.world.seed;
     this.world = new World(seed, this.juice);
     if (!keepGround) this.renderer.ground = new Ground(this.world.map, this.groundScale);
@@ -472,6 +484,8 @@ export class Game {
       this.queueHint('fire', 28);
     }
     if (w.unlocked.has('ab:grenade')) this.queueHint('grenade', 3);
+    // 戦う施設が並んできたら、早送りを一度だけ教える
+    if (w.night >= 3 && w.structs.filter((s) => !s.dead && (s.type === 'turret' || s.type === 'hibuki' || s.type === 'tesla' || s.type === 'mortar')).length >= 2) this.queueHint('speed', 6);
   }
 
   private noteNightReached(): void {
@@ -570,7 +584,10 @@ export class Game {
       return true;
     }
     w.time += dt;
-    w.run.playTime += dt;
+    // 遊んだ時間は実時間で数える（早送りの夜も、遊んだのは実際に過ぎた時間）
+    w.run.playTime += dt / this.speedNow();
+    // 早送り: F・パッドの BACK で 1 → 2 → 4 → 1（ヒットストップの間は押した瞬間を持ち越すので、ここで読む）
+    if (input.keyPressed('KeyF') || input.padTap(8)) this.cycleSpeed();
     const c = this.readControls();
     const shotsBefore = w.player.shotCount;
     updatePlayer(w, c, dt);
@@ -625,7 +642,8 @@ export class Game {
     audio.loop('fire', 'fireLoop', w.fire.hp > 0, Math.max(0.05, 0.5 - fd / 1400) * (0.4 + 0.6 * w.fireRatio()));
     // 心音
     if (!p.downed && p.hp / w.stats.maxHp < 0.3) {
-      this.heartbeatT -= dt;
+      // 心音は実時間で打つ（早送りで速くならないように）
+      this.heartbeatT -= dt / this.speedNow();
       if (this.heartbeatT <= 0) {
         this.heartbeatT = 0.8;
         this.juice.sound('heartbeat', undefined, undefined, 0.7);
@@ -1268,6 +1286,9 @@ export class Game {
     this.particles.update(sdt);
     this.juice.update(sdt);
     this.overlay.update(dt);
+    const spd = this.speedNow() as GameSpeed;
+    this.cam.shakeScale = SHAKE_AT[spd] ?? 1;
+    audio.setSfxDuck(SFX_AT[spd] ?? 1);
     this.cam.update(dt);
     music.update(dt);
     this.checkPerf();
@@ -1305,7 +1326,8 @@ export class Game {
   private checkPerf(): void {
     if (this.settings.quality !== 'auto' || this.perfStop) return;
     const fps = this.fps;
-    const watching = this.mode === 'night' || this.mode === 'title';
+    // 早送りの夜は、重いのが更新の回数のせいで、画質を下げても速くならない。見ないでおく
+    const watching = (this.mode === 'night' && this.speedNow() === 1) || this.mode === 'title';
     const trial = this.perfTrial;
     if (trial) {
       if (!watching || this.paused) return;
@@ -1369,6 +1391,24 @@ export class Game {
   }
 
   /** デバッグ用（?debug=1 のときだけ外から触れる） */
+  /** いま実際に使う速さ。早送りは夜の間だけ（夜明け・昼・一時停止は等速） */
+  speedNow(): number {
+    return this.mode === 'night' && !this.paused ? this.speedSel : 1;
+  }
+
+  /** 夜の速さを選ぶ（札・キー・パッドから） */
+  private setSpeed(v: GameSpeed): void {
+    if (this.mode !== 'night' || this.paused) return;
+    if (v === this.speedSel) return;
+    this.speedSel = v;
+    this.hud.setSpeed(v);
+    audio.play('uiMove', { vol: 0.45, rate: v === 1 ? 0.9 : v === 2 ? 1.05 : 1.2 });
+  }
+
+  private cycleSpeed(): void {
+    this.setSpeed(SPEEDS[(SPEEDS.indexOf(this.speedSel) + 1) % SPEEDS.length]);
+  }
+
   debugApi(): Record<string, unknown> {
     return {
       game: this,

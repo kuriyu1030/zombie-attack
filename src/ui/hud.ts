@@ -24,7 +24,14 @@ function comboTier(c: number): number {
   return 0;
 }
 
+/** 夜の早送りの速さ */
+export type GameSpeed = 1 | 2 | 4;
+export const SPEEDS: GameSpeed[] = [1, 2, 4];
+
 export class Hud {
+  /** 速さの札を押したとき（Game が受け取る） */
+  onSpeed: (v: GameSpeed) => void = () => {};
+  private speedEls = new Map<GameSpeed, HTMLElement>();
   readonly root: HTMLElement;
   private fireFill: HTMLElement;
   private fireNum: HTMLElement;
@@ -109,7 +116,19 @@ export class Hud {
     svg.append(arc, this.moonTrail, sun, this.moon);
     this.nightLabel = h('div', { class: 'night-label' });
     this.weatherTag = h('div', { class: 'night-weather' });
-    const nightBox = h('div', { class: 'hud-night' }, this.nightLabel, svg as unknown as Node, this.weatherTag);
+    // 夜の進み（月の弧）の右に、早送りの札。押し間違えて撃たないよう、札の上ではキャンバスに届かない
+    const speedBox = h('div', { class: 'hud-speed' });
+    for (const v of SPEEDS) {
+      const el = h('div', { class: 'spd' + (v === 1 ? ' on' : ''), data: { v: String(v) } }, h('small', { text: '×' }), String(v));
+      // 押した瞬間に切り替える（撃っている最中に指を伸ばしても、すぐ効くように）
+      el.addEventListener('pointerdown', (e) => {
+        if (e.button === 0) this.onSpeed(v);
+      });
+      this.speedEls.set(v, el);
+      speedBox.append(el);
+    }
+    speedBox.append(h('kbd', { class: 'spd-key kb-only', text: 'F' }), h('kbd', { class: 'spd-key pad-only', text: 'BACK' }));
+    const nightBox = h('div', { class: 'hud-night' }, this.nightLabel, svg as unknown as Node, this.weatherTag, speedBox);
 
     this.coins = h('span', { class: 'coin-num' });
     this.coinBox = h('div', { class: 'hud-coins' }, h('i', { class: 'coin-ico' }), this.coins);
@@ -169,6 +188,12 @@ export class Hud {
 
   show(on: boolean): void {
     toggle(this.root, 'on', on);
+  }
+
+  /** 早送りの札の印を合わせる */
+  setSpeed(v: GameSpeed): void {
+    for (const [k, el] of this.speedEls) toggle(el, 'on', k === v);
+    toggle(this.root, 'fast', v > 1);
   }
 
   reset(w: World): void {

@@ -95,11 +95,20 @@ export class AudioEngine {
     if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
   }
 
+  /** 夜の早送りのあいだ、効果音の系統だけ少し下げる（音ごとの上限はあっても、重なりで平均が上がるため） */
+  private sfxDuck = 1;
+
+  setSfxDuck(k: number): void {
+    if (k === this.sfxDuck) return;
+    this.sfxDuck = k;
+    this.applyVolumes();
+  }
+
   applyVolumes(): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     this.master.gain.setTargetAtTime(this.volMaster, t, 0.02);
-    this.sfxBus.gain.setTargetAtTime(this.volSfx, t, 0.02);
+    this.sfxBus.gain.setTargetAtTime(this.volSfx * this.sfxDuck, t, 0.02);
     this.musicBus.gain.setTargetAtTime(this.volMusic * 0.8, t, 0.02);
     this.ambBus.gain.setTargetAtTime(this.volAmb * 0.7, t, 0.02);
   }

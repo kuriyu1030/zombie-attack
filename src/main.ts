@@ -30,6 +30,7 @@ async function main(): Promise<void> {
   game.renderer.ground.pregenerateAround(CX, CY, 700);
   const loop = new Loop({
     update: (dt) => game.update(dt),
+    speed: () => game.speedNow(),
     render: (alpha, frameDt) => {
       game.fps = loop.fps;
       game.render(alpha, frameDt);
